@@ -1,11 +1,13 @@
-import { useState } from "react";
-import { Button, Heading, Text, Toggle, Row } from "../src/index.ts";
+import { Button, Heading, Text, Toggle, Row, useSavedState } from "../src/index.ts";
 
 const STEPS = ["Changelog written", "CI green on main", "Docs updated", "Migration tested on staging"];
 
 export function ReleaseChecklistApp() {
-  const [done, setDone] = useState<Record<string, boolean>>({ "Changelog written": true, "CI green on main": true });
-  const [published, setPublished] = useState(false);
+  const [done, setDone] = useSavedState<Record<string, boolean>>("done", {
+    "Changelog written": true,
+    "CI green on main": true,
+  });
+  const [published, setPublished] = useSavedState("published", false);
   const remaining = STEPS.filter((s) => !done[s]).length;
   if (published) return <Heading>🎉 v2.0.0 is out!</Heading>;
   return (

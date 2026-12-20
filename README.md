@@ -40,12 +40,11 @@ No design system needed: the built-in components render straight to GitHub markd
 That comment is this component, the whole of [`examples/counter.tsx`](examples/counter.tsx):
 
 ```tsx
-import { useState } from "react";
-import { Button, Details, Heading, Text, Toggle } from "../src/index.ts";
+import { Button, Details, Heading, Text, Toggle, useSavedState } from "../src/index.ts";
 
 export function CounterApp() {
-  const [count, setCount] = useState(0);
-  const [loud, setLoud] = useState(false);
+  const [count, setCount] = useSavedState("count", 0);
+  const [loud, setLoud] = useSavedState("loud", false);
   return (
     <>
       <Heading>Counter</Heading>
@@ -95,9 +94,8 @@ A card, badge, progress bar and icon buttons from a React UI library (shadcn-sty
 
 ```tsx
 // shadcn/ui + Tailwind, rendered to pictures by headless Chromium via <Rendered>.
-import { useState } from "react";
 import { Rocket, RotateCcw, ScrollText } from "lucide-react";
-import { Rendered, Row } from "../src/index.ts";
+import { Rendered, Row, useSavedState } from "../src/index.ts";
 import { Badge } from "./ui/badge.tsx";
 import { Button } from "./ui/button.tsx";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card.tsx";
@@ -106,8 +104,8 @@ import { Progress } from "./ui/progress.tsx";
 const STAGES = ["Build", "Test", "Canary 5%", "Canary 50%", "Production"];
 
 export function ShadcnReleaseApp() {
-  const [stage, setStage] = useState(2);
-  const [rolledBack, setRolledBack] = useState(false);
+  const [stage, setStage] = useSavedState("stage", 2);
+  const [rolledBack, setRolledBack] = useSavedState("rolledBack", false);
   const done = stage >= STAGES.length;
   return (
     <>
@@ -182,9 +180,8 @@ Tailwind stat tiles and a gradient bar chart. The range buttons are shadcn butto
 
 ```tsx
 // A Tailwind dashboard: stat tiles and a bar chart, all just divs, rendered to a picture by headless Chromium.
-import { useState } from "react";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
-import { Rendered, Row } from "../src/index.ts";
+import { Rendered, Row, useSavedState } from "../src/index.ts";
 import { Button } from "./ui/button.tsx";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card.tsx";
 
@@ -229,7 +226,7 @@ function Stat({ label, value, change }: { label: string; value: string; change?:
 }
 
 export function ShadcnAnalyticsApp() {
-  const [range, setRange] = useState<Range>("7d");
+  const [range, setRange] = useSavedState<Range>("range", "7d");
   const d = RANGES[range];
   return (
     <>
@@ -285,9 +282,8 @@ Gradients, shadows and icon buttons: anything a browser can draw. Try it: `/gh-u
 
 ```tsx
 // A "now playing" card: gradients, icons and rounded art that plain markdown could never do.
-import { useState } from "react";
 import { Pause, Play, SkipBack, SkipForward, Heart } from "lucide-react";
-import { Rendered, Row } from "../src/index.ts";
+import { Rendered, Row, useSavedState } from "../src/index.ts";
 import { Button } from "./ui/button.tsx";
 import { Card } from "./ui/card.tsx";
 import { Progress } from "./ui/progress.tsx";
@@ -299,9 +295,9 @@ const QUEUE = [
 ];
 
 export function ShadcnPlayerApp() {
-  const [i, setI] = useState(0);
-  const [playing, setPlaying] = useState(true);
-  const [liked, setLiked] = useState<Record<number, boolean>>({});
+  const [i, setI] = useSavedState("i", 0);
+  const [playing, setPlaying] = useSavedState("playing", true);
+  const [liked, setLiked] = useSavedState<Record<number, boolean>>("liked", {});
   const track = QUEUE[i];
   const icon = (alt: string, onClick: () => void, node: React.ReactNode, variant: "ghost" | "default" = "ghost") => (
     <Rendered alt={alt} onClick={onClick}>
@@ -364,14 +360,13 @@ Anyone who can see the comment can vote: clicks are anonymous links, no write ac
 <details><summary>Code: <a href="examples/poll.tsx"><code>examples/poll.tsx</code></a></summary>
 
 ```tsx
-import { useState } from "react";
-import { Button, Heading, Markdown, Row, Text } from "../src/index.ts";
+import { Button, Heading, Markdown, Row, Text, useSavedState } from "../src/index.ts";
 
 const OPTIONS = ["Bun", "Deno", "Node"];
 const bar = (n: number, total: number) => "█".repeat(Math.round((n / Math.max(total, 1)) * 20)).padEnd(20, "░");
 
 export function PollApp() {
-  const [votes, setVotes] = useState<Record<string, number>>({ Bun: 7, Deno: 3, Node: 5 });
+  const [votes, setVotes] = useSavedState<Record<string, number>>("votes", { Bun: 7, Deno: 3, Node: 5 });
   const total = Object.values(votes).reduce((a, b) => a + b, 0);
   return (
     <>
@@ -402,17 +397,16 @@ A markdown table of environments with promote and rollback actions. Try it: `/gh
 <details><summary>Code: <a href="examples/deployDashboard.tsx"><code>examples/deployDashboard.tsx</code></a></summary>
 
 ```tsx
-import { useState } from "react";
-import { Button, Heading, Markdown, Row, Text } from "../src/index.ts";
+import { Button, Heading, Markdown, Row, Text, useSavedState } from "../src/index.ts";
 
 type Env = { version: string; status: string };
 
 export function DeployDashboardApp() {
-  const [envs, setEnvs] = useState<Record<"staging" | "production", Env>>({
+  const [envs, setEnvs] = useSavedState<Record<"staging" | "production", Env>>("envs", {
     staging: { version: "v1.8.0", status: "🟢 healthy" },
     production: { version: "v1.7.2", status: "🟢 healthy" },
   });
-  const [log, setLog] = useState<string[]>(["`v1.8.0` deployed to staging"]);
+  const [log, setLog] = useSavedState<string[]>("log", ["`v1.8.0` deployed to staging"]);
   const promote = () => {
     setEnvs((e) => ({ ...e, production: { ...e.staging } }));
     setLog((l) => [`\`${envs.staging.version}\` promoted to production`, ...l]);
@@ -458,14 +452,16 @@ The publish button only appears once every step is ticked off. Try it: `/gh-ui r
 <details><summary>Code: <a href="examples/releaseChecklist.tsx"><code>examples/releaseChecklist.tsx</code></a></summary>
 
 ```tsx
-import { useState } from "react";
-import { Button, Heading, Text, Toggle, Row } from "../src/index.ts";
+import { Button, Heading, Text, Toggle, Row, useSavedState } from "../src/index.ts";
 
 const STEPS = ["Changelog written", "CI green on main", "Docs updated", "Migration tested on staging"];
 
 export function ReleaseChecklistApp() {
-  const [done, setDone] = useState<Record<string, boolean>>({ "Changelog written": true, "CI green on main": true });
-  const [published, setPublished] = useState(false);
+  const [done, setDone] = useSavedState<Record<string, boolean>>("done", {
+    "Changelog written": true,
+    "CI green on main": true,
+  });
+  const [published, setPublished] = useSavedState("published", false);
   const remaining = STEPS.filter((s) => !done[s]).length;
   if (published) return <Heading>🎉 v2.0.0 is out!</Heading>;
   return (
@@ -504,8 +500,7 @@ A settings panel made of toggles, one per row. Try it: `/gh-ui flags`
 <details><summary>Code: <a href="examples/featureFlags.tsx"><code>examples/featureFlags.tsx</code></a></summary>
 
 ```tsx
-import { useState } from "react";
-import { Heading, Markdown, Text, Toggle, Row } from "../src/index.ts";
+import { Heading, Markdown, Text, Toggle, Row, useSavedState } from "../src/index.ts";
 
 const FLAGS = [
   { key: "new-checkout", about: "Redesigned checkout flow" },
@@ -514,7 +509,7 @@ const FLAGS = [
 ];
 
 export function FeatureFlagsApp() {
-  const [on, setOn] = useState<Record<string, boolean>>({ "dark-mode": true });
+  const [on, setOn] = useSavedState<Record<string, boolean>>("on", { "dark-mode": true });
   const enabled = FLAGS.filter((f) => on[f.key]).length;
   return (
     <>
@@ -547,11 +542,10 @@ Tick tasks off and clear the completed ones. Try it: `/gh-ui todo`
 <details><summary>Code: <a href="examples/todoList.tsx"><code>examples/todoList.tsx</code></a></summary>
 
 ```tsx
-import { useState } from "react";
-import { Button, Heading, Text, Toggle, Row } from "../src/index.ts";
+import { Button, Heading, Text, Toggle, Row, useSavedState } from "../src/index.ts";
 
 export function TodoListApp() {
-  const [todos, setTodos] = useState([
+  const [todos, setTodos] = useSavedState("todos", [
     { title: "Reproduce the login bug", done: true },
     { title: "Write a failing test", done: true },
     { title: "Fix token refresh race", done: false },
@@ -592,8 +586,7 @@ export function TodoListApp() {
 <details><summary>Code: <a href="examples/ticTacToe.tsx"><code>examples/ticTacToe.tsx</code></a></summary>
 
 ```tsx
-import { useState } from "react";
-import { Button, Heading, Row, Text } from "../src/index.ts";
+import { Button, Heading, Row, Text, useSavedState } from "../src/index.ts";
 
 type Cell = "X" | "O" | null;
 const LINES = [
@@ -610,7 +603,7 @@ const winnerOf = (b: Cell[]) =>
   LINES.map(([a, c, d]) => (b[a] && b[a] === b[c] && b[a] === b[d] ? b[a] : null)).find(Boolean) ?? null;
 
 export function TicTacToeApp() {
-  const [board, setBoard] = useState<Cell[]>(["X", null, null, null, "O", null, null, null, "X"]);
+  const [board, setBoard] = useSavedState<Cell[]>("board", ["X", null, null, null, "O", null, null, null, "X"]);
   const turn: Cell = board.filter(Boolean).length % 2 === 0 ? "X" : "O";
   const winner = winnerOf(board);
   const full = board.every(Boolean);
@@ -655,8 +648,7 @@ Page through a long list without leaving the comment. Try it: `/gh-ui issues`
 <details><summary>Code: <a href="examples/paginatedTable.tsx"><code>examples/paginatedTable.tsx</code></a></summary>
 
 ```tsx
-import { useState } from "react";
-import { Button, Heading, Markdown, Row, Text } from "../src/index.ts";
+import { Button, Heading, Markdown, Row, Text, useSavedState } from "../src/index.ts";
 
 const ISSUES = Array.from({ length: 23 }, (_, i) => ({
   n: 400 - i,
@@ -668,7 +660,7 @@ const ISSUES = Array.from({ length: 23 }, (_, i) => ({
 const PAGE_SIZE = 5;
 
 export function PaginatedTableApp() {
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useSavedState("page", 0);
   const pages = Math.ceil(ISSUES.length / PAGE_SIZE);
   const rows = ISSUES.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   return (
@@ -702,16 +694,15 @@ Multi-step flow with selectable options and back/next navigation. Try it: `/gh-u
 <details><summary>Code: <a href="examples/onboardingWizard.tsx"><code>examples/onboardingWizard.tsx</code></a></summary>
 
 ```tsx
-import { useState } from "react";
-import { Button, Heading, Markdown, Row, Text } from "../src/index.ts";
+import { Button, Heading, Markdown, Row, Text, useSavedState } from "../src/index.ts";
 
 const PLANS = ["Hobby", "Team", "Enterprise"];
 const REGIONS = ["Sydney", "Frankfurt", "Virginia"];
 
 export function OnboardingWizardApp() {
-  const [step, setStep] = useState(1);
-  const [plan, setPlan] = useState("Team");
-  const [region, setRegion] = useState<string | null>(null);
+  const [step, setStep] = useSavedState("step", 1);
+  const [plan, setPlan] = useSavedState("plan", "Team");
+  const [region, setRegion] = useSavedState<string | null>("region", null);
   const choose = (options: string[], value: string | null, set: (v: string) => void) => (
     <Row>
       {options.map((o) => (
@@ -766,15 +757,14 @@ Acknowledge, step through statuses and keep a collapsible timeline. Try it: `/gh
 <details><summary>Code: <a href="examples/incident.tsx"><code>examples/incident.tsx</code></a></summary>
 
 ```tsx
-import { useState } from "react";
-import { Button, Details, Heading, Markdown, Row, Text } from "../src/index.ts";
+import { Button, Details, Heading, Markdown, Row, Text, useSavedState } from "../src/index.ts";
 
 const STAGES = ["🔴 Investigating", "🟠 Identified", "🟡 Monitoring", "🟢 Resolved"];
 
 export function IncidentApp() {
-  const [stage, setStage] = useState(0);
-  const [timeline, setTimeline] = useState(["**09:12** Alert: checkout error rate above 5%"]);
-  const [ackedBy, setAckedBy] = useState<string | null>(null);
+  const [stage, setStage] = useSavedState("stage", 0);
+  const [timeline, setTimeline] = useSavedState("timeline", ["**09:12** Alert: checkout error rate above 5%"]);
+  const [ackedBy, setAckedBy] = useSavedState<string | null>("ackedBy", null);
   const advance = () => {
     setTimeline((t) => [...t, `**${["09:20", "09:41", "10:05"][stage] ?? "10:30"}** Moved to ${STAGES[stage + 1]}`]);
     setStage((s) => Math.min(s + 1, STAGES.length - 1));
@@ -815,8 +805,7 @@ Buttons that change colour to show right and wrong answers. Try it: `/gh-ui quiz
 <details><summary>Code: <a href="examples/quiz.tsx"><code>examples/quiz.tsx</code></a></summary>
 
 ```tsx
-import { useState } from "react";
-import { Button, Heading, Row, Text } from "../src/index.ts";
+import { Button, Heading, Row, Text, useSavedState } from "../src/index.ts";
 
 const QUESTIONS = [
   { q: "Which HTTP status means *Gone*?", options: ["404", "410", "451"], answer: "410" },
@@ -833,9 +822,9 @@ const QUESTIONS = [
 ];
 
 export function QuizApp() {
-  const [i, setI] = useState(0);
-  const [score, setScore] = useState(0);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [i, setI] = useSavedState("i", 0);
+  const [score, setScore] = useSavedState("score", 0);
+  const [picked, setPicked] = useSavedState<string | null>("picked", null);
   if (i >= QUESTIONS.length) return <Heading>{`🏁 You scored ${score} / ${QUESTIONS.length}`}</Heading>;
   const { q, options, answer } = QUESTIONS[i];
   const pick = (o: string) => {
@@ -879,8 +868,7 @@ Switch between views of a service: prose, tables and code blocks. Try it: `/gh-u
 <details><summary>Code: <a href="examples/tabs.tsx"><code>examples/tabs.tsx</code></a></summary>
 
 ```tsx
-import { useState } from "react";
-import { Button, Markdown, Row } from "../src/index.ts";
+import { Button, Markdown, Row, useSavedState } from "../src/index.ts";
 
 const TABS: Record<string, string> = {
   Overview:
@@ -891,7 +879,7 @@ const TABS: Record<string, string> = {
 };
 
 export function TabsApp() {
-  const [tab, setTab] = useState("Overview");
+  const [tab, setTab] = useSavedState("tab", "Overview");
   return (
     <>
       <Row>
@@ -917,6 +905,7 @@ export function TabsApp() {
 |---|---|
 | `Button` | A clickable button image. `variant`: `default` · `primary` · `danger`. `minWidth` for equal-width grid cells. |
 | `Toggle` | An on/off switch. Controlled: `checked` + `onChange(next)`. |
+| `useSavedState(key, initial)` | Like `useState`, but saved in Postgres after every click, so the UI survives restarts and deploys. `key` must be unique in the UI; values must be JSON. Plain `useState` still works for throwaway state. |
 | `Row` | A line of buttons. Consecutive `Row`s stack tightly, so they can form a grid or a vertical list. |
 | `Text`, `Heading`, `Markdown` | Plain markdown, so bold, tables, code blocks and emoji all work. |
 | `Details` | A collapsible `<details>` section. |
@@ -986,7 +975,8 @@ Set `CHROMIUM_PATH` (e.g. `/usr/bin/chromium`) for the `<Rendered>` examples. Th
    - Download a private key and install the app on a repo.
 2. **Start the server:**
    ```sh
-   GITHUB_APP_ID=… GITHUB_APP_PRIVATE_KEY_PATH=./key.pem GITHUB_WEBHOOK_SECRET=… PUBLIC_URL=https://<host> CHROMIUM_PATH=/usr/bin/chromium npm run dev
+   GITHUB_APP_ID=… GITHUB_APP_PRIVATE_KEY_PATH=./key.pem GITHUB_WEBHOOK_SECRET=… PUBLIC_URL=https://<host> \
+     CHROMIUM_PATH=/usr/bin/chromium DATABASE_URL=postgres://… npm run dev
    ```
    `PUBLIC_URL` must be reachable from the internet. GitHub's image proxy fetches the buttons from it, and clicks go to it. For a quick test, a Cloudflare quick tunnel works: `cloudflared tunnel --url http://localhost:3000`.
 3. **Mount a UI**, in one of two ways:
@@ -999,5 +989,6 @@ To add your own UI, write a component and register it in [`examples/index.ts`](e
 
 - **Each click is a page load:** about 1.5s from click to the updated page. Most of that is GitHub saving the edit.
 - **Clicks are anonymous:** anyone who can see the UI can click it. Links are signed, so nobody can forge a click for a button that wasn't rendered.
-- **State lives in the server's memory:** after a restart, existing UIs stop responding (clicks get a "no longer running" page).
+- **Restarts and deploys are safe:** every UI, its `useSavedState` values and its pictures are saved in Postgres. The first click after a restart reloads the UI from the database. State kept in plain `useState` is lost on restart; if that changes what the UI shows, the click doesn't run and the UI is refreshed instead, so a click never lands on the wrong button.
+- **One server process at a time:** clicks on a UI are queued in memory, so running several copies behind a load balancer could interleave them.
 - **GitHub mobile app (iOS):** UIs display properly in the app, but tapping a button opens github.com in a browser, where the click works.

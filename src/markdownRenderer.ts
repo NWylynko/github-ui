@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 // React reconciler that renders to GitHub-flavored markdown instead of DOM (like Ink does for terminals).
 import Reconciler from "react-reconciler";
 import { DefaultEventPriority, LegacyRoot } from "react-reconciler/constants.js";
@@ -22,12 +23,31 @@ const removeChild = (p: { children: MdNode[] }, c: MdNode) => {
 };
 
 // Host config typed as any: the reconciler typings churn every React release and add nothing here.
+// Clickable elements (buttons, clickable pictures) get an id from their position in the React tree: each fiber's
+// key (or index among its siblings) and type, up to the root. That's React's own notion of identity, so the id is
+// the same on every re-render AND after a server restart (useId isn't: on the client it's a global counter), and
+// static JSX slots keep their index even when a `{cond && …}` sibling appears.
+const CLICKABLE = new Set(["gh-button", "gh-rendered"]);
+function treePositionId(fiber: any) {
+  const parts: string[] = [];
+  for (let f = fiber; f; f = f.return) {
+    const t = f.type;
+    const name = typeof t === "string" ? t : (t?.displayName ?? t?.name ?? "");
+    parts.push(`${f.key ?? f.index}:${name}`);
+  }
+  return "e" + crypto.createHash("sha256").update(parts.join("/")).digest("hex").slice(0, 12);
+}
+
 const markdownHostConfig: any = {
   supportsMutation: true,
   supportsPersistence: false,
   supportsHydration: false,
   isPrimaryRenderer: false,
-  createInstance: (type: string, props: any) => ({ type, props, children: [] }),
+  createInstance: (type: string, props: any, _root: unknown, _ctx: unknown, fiber: unknown) => ({
+    type,
+    props: CLICKABLE.has(type) ? { ...props, id: treePositionId(fiber) } : props,
+    children: [],
+  }),
   createTextInstance: (text: string) => ({ type: "#text", text }),
   appendInitialChild: appendChild,
   appendChild,
@@ -36,8 +56,8 @@ const markdownHostConfig: any = {
   insertInContainerBefore: insertBefore,
   removeChild,
   removeChildFromContainer: removeChild,
-  commitUpdate: (inst: any, _type: string, _old: any, props: any) => {
-    inst.props = props;
+  commitUpdate: (inst: any, type: string, _old: any, props: any) => {
+    inst.props = CLICKABLE.has(type) ? { ...props, id: inst.props.id } : props;
   },
   commitTextUpdate: (inst: any, _old: string, text: string) => {
     inst.text = text;

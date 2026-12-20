@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Button, Markdown, Row } from "../src/index.ts";
+import { Button, Markdown, Row, useSavedState } from "../src/index.ts";
 
 const TABS: Record<string, string> = {
   Overview:
@@ -10,7 +9,7 @@ const TABS: Record<string, string> = {
 };
 
 export function TabsApp() {
-  const [tab, setTab] = useState("Overview");
+  const [tab, setTab] = useSavedState("tab", "Overview");
   return (
     <>
       <Row>

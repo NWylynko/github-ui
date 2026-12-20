@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Heading, Markdown, Text, Toggle, Row } from "../src/index.ts";
+import { Heading, Markdown, Text, Toggle, Row, useSavedState } from "../src/index.ts";
 
 const FLAGS = [
   { key: "new-checkout", about: "Redesigned checkout flow" },
@@ -8,7 +7,7 @@ const FLAGS = [
 ];
 
 export function FeatureFlagsApp() {
-  const [on, setOn] = useState<Record<string, boolean>>({ "dark-mode": true });
+  const [on, setOn] = useSavedState<Record<string, boolean>>("on", { "dark-mode": true });
   const enabled = FLAGS.filter((f) => on[f.key]).length;
   return (
     <>

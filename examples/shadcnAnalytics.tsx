@@ -1,7 +1,6 @@
 // A Tailwind dashboard: stat tiles and a bar chart, all just divs, rendered to a picture by headless Chromium.
-import { useState } from "react";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
-import { Rendered, Row } from "../src/index.ts";
+import { Rendered, Row, useSavedState } from "../src/index.ts";
 import { Button } from "./ui/button.tsx";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card.tsx";
 
@@ -46,7 +45,7 @@ function Stat({ label, value, change }: { label: string; value: string; change?:
 }
 
 export function ShadcnAnalyticsApp() {
-  const [range, setRange] = useState<Range>("7d");
+  const [range, setRange] = useSavedState<Range>("range", "7d");
   const d = RANGES[range];
   return (
     <>

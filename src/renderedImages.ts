@@ -4,15 +4,16 @@
 //   React element -> static HTML -> Tailwind CSS built for exactly the classes used -> Chromium screenshot
 //   (light + dark, 2x pixels, transparent background) -> /gh-ui/rendered/<hash>-<theme>.png
 //
-// Images are content-addressed and cached on disk: unchanged pieces are never re-rendered, and images in old
-// comments keep working after a restart.
+// Images are content-addressed and kept in the UiStore (Postgres): unchanged pieces are never re-rendered, and
+// images in old comments keep working after a restart or deploy.
 import crypto from "node:crypto";
-import { mkdir, readFile, writeFile, access } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { compile } from "tailwindcss";
+import type { UiStore } from "./uiStore.ts";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 
 // Part of every image hash: bump when the way pictures are drawn changes, so cached ones get redrawn.
@@ -24,8 +25,8 @@ export type RenderedImageOptions = {
   chromiumPath: string;
   /** Path to your Tailwind entry stylesheet (e.g. shadcn's globals.css, starting with `@import "tailwindcss"`). */
   stylesheet: string;
-  /** Where rendered PNGs are cached. */
-  cacheDir: string;
+  /** Where rendered PNGs are kept (the same store the server uses). */
+  store: UiStore;
   /** Widest a rendered piece may be, in CSS px. GitHub's comment column is about 760px wide. */
   maxWidth?: number;
 };
@@ -77,17 +78,15 @@ export function createRenderedImages(opts: RenderedImageOptions) {
   }
   const known = new Map<string, RenderedImage>();
   const inFlight = new Map<string, Promise<RenderedImage>>();
-  const pngPath = (hash: string, theme: string) => path.join(opts.cacheDir, `${hash}-${theme}.png`);
-  const metaPath = (hash: string) => path.join(opts.cacheDir, `${hash}.json`);
 
   async function renderBoth(hash: string, html: string): Promise<RenderedImage> {
-    await mkdir(opts.cacheDir, { recursive: true });
-    const cached = await readFile(metaPath(hash), "utf8").then(JSON.parse, () => null);
-    if (cached) return cached;
+    const stored = await opts.store.loadImageSize(hash);
+    if (stored) return { hash, ...stored };
     const t0 = performance.now();
     const classes = [...html.matchAll(/class="([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/)).filter(Boolean);
     const css = (await tailwind).build([...new Set(classes)]);
     let size = { width: 0, height: 0 };
+    const pngs: Record<"light" | "dark", Buffer> = { light: Buffer.alloc(0), dark: Buffer.alloc(0) };
     await withPage(async (page) => {
       await page.setContent(
         `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style>` +
@@ -103,11 +102,11 @@ export function createRenderedImages(opts: RenderedImageOptions) {
           return { x: r.x, y: r.y, width: Math.ceil(r.width), height: Math.ceil(r.height) };
         }, theme === "dark");
         size = { width: box.width, height: box.height };
-        await writeFile(pngPath(hash, theme), await page.screenshot({ clip: box, omitBackground: true }));
+        pngs[theme] = await page.screenshot({ clip: box, omitBackground: true });
       }
     });
     const image = { hash, ...size };
-    await writeFile(metaPath(hash), JSON.stringify(image));
+    await opts.store.saveImage({ ...image, ...pngs });
     console.info(
       `[gh-ui] rendered image ${hash} (${size.width}x${size.height}) in ${Math.round(performance.now() - t0)}ms`,
     );
@@ -140,11 +139,7 @@ export function createRenderedImages(opts: RenderedImageOptions) {
     async readPng(pathname: string) {
       const m = pathname.match(/^\/gh-ui\/rendered\/([0-9a-f]{20})-(light|dark)\.png$/);
       if (!m) return null;
-      const file = pngPath(m[1], m[2]);
-      return access(file).then(
-        () => readFile(file),
-        () => "missing" as const,
-      );
+      return (await opts.store.loadImagePng(m[1], m[2] as "light" | "dark")) ?? ("missing" as const);
     },
     close: async () => {
       if (browser) await (await browser).close();

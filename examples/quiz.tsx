@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Button, Heading, Row, Text } from "../src/index.ts";
+import { Button, Heading, Row, Text, useSavedState } from "../src/index.ts";
 
 const QUESTIONS = [
   { q: "Which HTTP status means *Gone*?", options: ["404", "410", "451"], answer: "410" },
@@ -16,9 +15,9 @@ const QUESTIONS = [
 ];
 
 export function QuizApp() {
-  const [i, setI] = useState(0);
-  const [score, setScore] = useState(0);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [i, setI] = useSavedState("i", 0);
+  const [score, setScore] = useSavedState("score", 0);
+  const [picked, setPicked] = useSavedState<string | null>("picked", null);
   if (i >= QUESTIONS.length) return <Heading>{`🏁 You scored ${score} / ${QUESTIONS.length}`}</Heading>;
   const { q, options, answer } = QUESTIONS[i];
   const pick = (o: string) => {

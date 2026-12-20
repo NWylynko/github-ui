@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Button, Heading, Row, Text } from "../src/index.ts";
+import { Button, Heading, Row, Text, useSavedState } from "../src/index.ts";
 
 type Cell = "X" | "O" | null;
 const LINES = [
@@ -16,7 +15,7 @@ const winnerOf = (b: Cell[]) =>
   LINES.map(([a, c, d]) => (b[a] && b[a] === b[c] && b[a] === b[d] ? b[a] : null)).find(Boolean) ?? null;
 
 export function TicTacToeApp() {
-  const [board, setBoard] = useState<Cell[]>(["X", null, null, null, "O", null, null, null, "X"]);
+  const [board, setBoard] = useSavedState<Cell[]>("board", ["X", null, null, null, "O", null, null, null, "X"]);
   const turn: Cell = board.filter(Boolean).length % 2 === 0 ? "X" : "O";
   const winner = winnerOf(board);
   const full = board.every(Boolean);

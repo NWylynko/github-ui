@@ -1,9 +1,8 @@
-import { useState } from "react";
-import { Button, Details, Heading, Text, Toggle } from "../src/index.ts";
+import { Button, Details, Heading, Text, Toggle, useSavedState } from "../src/index.ts";
 
 export function CounterApp() {
-  const [count, setCount] = useState(0);
-  const [loud, setLoud] = useState(false);
+  const [count, setCount] = useSavedState("count", 0);
+  const [loud, setLoud] = useSavedState("loud", false);
   return (
     <>
       <Heading>Counter</Heading>

@@ -2,13 +2,14 @@
   "name": "github-ui",
   "version": "1.0.0",
   "scripts": {
-    "test": "node --import tsx --test test/*.test.tsx",
+    "test": "DATABASE_URL=\"${DATABASE_URL:-$(dev/startPostgres.sh)}\" node --import tsx --test test/*.test.tsx",
     "typecheck": "tsc",
     "dev": "node --import tsx --watch examples/server.tsx",
     "preview": "node --import tsx dev/preview.tsx",
     "check-app": "node --import tsx dev/checkGithubApp.ts",
     "expire-comment": "node --import tsx dev/expireUiComment.ts",
-    "readme-gallery": "node --import tsx dev/buildReadmeGallery.ts"
+    "readme-gallery": "node --import tsx dev/buildReadmeGallery.ts",
+    "db": "dev/startPostgres.sh"
   },
   "repository": {
     "type": "git",
@@ -26,6 +27,7 @@
     "lucide-react": "^1.94.0",
     "octokit": "^5.0.7",
     "playwright-core": "^1.66.1",
+    "postgres": "^4.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-reconciler": "^0.34.0",

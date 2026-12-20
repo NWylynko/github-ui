@@ -7,7 +7,7 @@
 import http from "node:http";
 import crypto from "node:crypto";
 import { startFakeGithub, makePrivateKey } from "./fakeGithub.ts";
-import { createGithubUiServer, createRenderedImages } from "../src/index.ts";
+import { createGithubUiServer, createMemoryUiStore, createRenderedImages } from "../src/index.ts";
 import { exampleApps } from "../examples/index.ts";
 
 const port = Number(process.env.PORT ?? 3100);
@@ -17,6 +17,8 @@ const appNames = Object.keys(exampleApps);
 // Each example lives on its own fake issue: issue number = index + 1.
 const appNameForIssue = (issue: string) => appNames[Number(issue) - 1];
 const gh = await startFakeGithub((_o, _r, issue, id) => `${publicUrl}/preview/${appNameForIssue(issue)}#comment-${id}`);
+// The fake GitHub forgets everything on restart, so the preview's UIs don't need to outlive it either.
+const store = createMemoryUiStore();
 const ui = createGithubUiServer({
   appId: 1,
   privateKey: makePrivateKey(),
@@ -24,6 +26,7 @@ const ui = createGithubUiServer({
   baseUrl: gh.baseUrl,
   publicUrl,
   apps: exampleApps,
+  store,
   renderedImages: createRenderedImages({
     chromiumPath:
       process.env.CHROMIUM_PATH ??
@@ -31,7 +34,7 @@ const ui = createGithubUiServer({
         throw new Error("set CHROMIUM_PATH (e.g. /usr/bin/chromium) — the shadcn examples render through Chromium");
       })(),
     stylesheet: "examples/ui/theme.css",
-    cacheDir: ".gh-ui-cache",
+    store,
   }),
 });
 

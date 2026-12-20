@@ -1,13 +1,12 @@
-import { useState } from "react";
-import { Button, Heading, Markdown, Row, Text } from "../src/index.ts";
+import { Button, Heading, Markdown, Row, Text, useSavedState } from "../src/index.ts";
 
 const PLANS = ["Hobby", "Team", "Enterprise"];
 const REGIONS = ["Sydney", "Frankfurt", "Virginia"];
 
 export function OnboardingWizardApp() {
-  const [step, setStep] = useState(1);
-  const [plan, setPlan] = useState("Team");
-  const [region, setRegion] = useState<string | null>(null);
+  const [step, setStep] = useSavedState("step", 1);
+  const [plan, setPlan] = useSavedState("plan", "Team");
+  const [region, setRegion] = useSavedState<string | null>("region", null);
   const choose = (options: string[], value: string | null, set: (v: string) => void) => (
     <Row>
       {options.map((o) => (

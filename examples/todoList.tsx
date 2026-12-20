@@ -1,8 +1,7 @@
-import { useState } from "react";
-import { Button, Heading, Text, Toggle, Row } from "../src/index.ts";
+import { Button, Heading, Text, Toggle, Row, useSavedState } from "../src/index.ts";
 
 export function TodoListApp() {
-  const [todos, setTodos] = useState([
+  const [todos, setTodos] = useSavedState("todos", [
     { title: "Reproduce the login bug", done: true },
     { title: "Write a failing test", done: true },
     { title: "Fix token refresh race", done: false },

@@ -1,4 +1,4 @@
-import { useId, type ReactElement, type ReactNode } from "react";
+import { type ReactElement, type ReactNode } from "react";
 import type { ButtonVariant } from "./linkButtons.ts";
 declare module "react" {
   namespace JSX {
@@ -11,8 +11,7 @@ declare module "react" {
     }
   }
 }
-// useId is stable for a given tree position, so ids survive re-renders without the user naming them.
-const useElementId = () => useId().replace(/[^a-zA-Z0-9_]/g, "");
+// Clickable elements' ids come from their position in the React tree; the renderer assigns them (treePositionId).
 
 export function Text({ children }: { children?: ReactNode }) {
   return <gh-md>{children}</gh-md>;
@@ -42,14 +41,7 @@ export function Button({
   minWidth?: number;
 }) {
   return (
-    <gh-button
-      id={useElementId()}
-      kind="button"
-      variant={variant}
-      checked={false}
-      minWidth={minWidth}
-      onClick={onClick}
-    >
+    <gh-button kind="button" variant={variant} checked={false} minWidth={minWidth} onClick={onClick}>
       {children}
     </gh-button>
   );
@@ -65,7 +57,7 @@ export function Toggle({
   onChange: (checked: boolean) => void | Promise<void>;
 }) {
   return (
-    <gh-button id={useElementId()} kind="toggle" variant="default" checked={checked} minWidth={0} onChange={onChange}>
+    <gh-button kind="toggle" variant="default" checked={checked} minWidth={0} onChange={onChange}>
       {children}
     </gh-button>
   );
@@ -90,5 +82,5 @@ export function Rendered({
   alt: string;
   onClick?: () => void | Promise<void>;
 }) {
-  return <gh-rendered id={useElementId()} alt={alt} element={children} onClick={onClick} />;
+  return <gh-rendered alt={alt} element={children} onClick={onClick} />;
 }

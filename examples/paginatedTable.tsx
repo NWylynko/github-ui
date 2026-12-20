@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Button, Heading, Markdown, Row, Text } from "../src/index.ts";
+import { Button, Heading, Markdown, Row, Text, useSavedState } from "../src/index.ts";
 
 const ISSUES = Array.from({ length: 23 }, (_, i) => ({
   n: 400 - i,
@@ -11,7 +10,7 @@ const ISSUES = Array.from({ length: 23 }, (_, i) => ({
 const PAGE_SIZE = 5;
 
 export function PaginatedTableApp() {
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useSavedState("page", 0);
   const pages = Math.ceil(ISSUES.length / PAGE_SIZE);
   const rows = ISSUES.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   return (

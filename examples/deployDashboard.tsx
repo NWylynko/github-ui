@@ -1,14 +1,13 @@
-import { useState } from "react";
-import { Button, Heading, Markdown, Row, Text } from "../src/index.ts";
+import { Button, Heading, Markdown, Row, Text, useSavedState } from "../src/index.ts";
 
 type Env = { version: string; status: string };
 
 export function DeployDashboardApp() {
-  const [envs, setEnvs] = useState<Record<"staging" | "production", Env>>({
+  const [envs, setEnvs] = useSavedState<Record<"staging" | "production", Env>>("envs", {
     staging: { version: "v1.8.0", status: "🟢 healthy" },
     production: { version: "v1.7.2", status: "🟢 healthy" },
   });
-  const [log, setLog] = useState<string[]>(["`v1.8.0` deployed to staging"]);
+  const [log, setLog] = useSavedState<string[]>("log", ["`v1.8.0` deployed to staging"]);
   const promote = () => {
     setEnvs((e) => ({ ...e, production: { ...e.staging } }));
     setLog((l) => [`\`${envs.staging.version}\` promoted to production`, ...l]);

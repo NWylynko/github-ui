@@ -15,7 +15,7 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 - `examples/ui/`: shadcn-style components (cva, no Radix) and `theme.css`, used by the `shadcn-*` examples.
 - `src/githubUiServer.ts`: `/gh-ui <app>` webhook mounts a UI under a random `uiId`. `handleRequest` routes `/gh-ui/button.svg`, `/gh-ui/click` (serialised per UI, then a 302 to the comment's `html_url`), and webhooks.
 - `dev/browser/measureClickJump.js`: run with the browser MCP `browser_run_code_unsafe` (`filename`) while an issue is open. It logs every frame's scroll and button position after a click. Prettier-ignored, because the tool rejects a trailing `;`.
-- `dev/expireUiComment.ts` (`npm run expire-comment -- <appId> <key> <owner/repo> <commentId>`): marks a comment UI orphaned by a restart as expired.
+- `dev/expireUiComment.ts` (`npm run expire-comment -- <appId> <key> <owner/repo> <commentId>`): marks a comment UI as expired (for UIs from before state was saved in Postgres).
 - `examples/*.tsx`: one example app per file, registered in `examples/index.ts` (used by the server, the preview and the README).
 - README gallery: run `npm run preview` (with `GITHUB_TOKEN=$(node --import tsx dev/printInstallationToken.ts <appId> <key> <owner/repo>)` to avoid the 60/h limit), then run `dev/browser/captureGallery.js` with the browser MCP tool. It clicks each example into a nice state and writes `docs/examples/<name>-{light,dark}.png` at 2x. Then `npm run readme-gallery` regenerates the README's showcase (the shadcn screenshots at the top), hero (the counter screenshot next to its complete source) and the gallery, both between marker comments. Every app in `examples/index.ts` needs an entry in `dev/buildReadmeGallery.ts`.
 - Screenshot fonts: the headless browser only had DejaVu. Noto Sans, Noto Sans Mono and Noto Color Emoji are in `~/.local/share/fonts` (they survive restarts). Restart the browser (`browser_close`) after adding fonts.
@@ -25,7 +25,8 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 
 ## Commands
 
-- `npm test`: about 5s, because octokit's throttle spaces writes 1s apart, the same as in prod
+- `npm test`: about 30s (octokit's throttle spaces writes 1s apart, the same as in prod, and the restart tests click a lot). It starts Postgres in Docker first (`npm run db` = `dev/startPostgres.sh`, which prints the `DATABASE_URL`).
+- Docker here is a sidecar daemon (`DOCKER_HOST` is a socket under /workspace/.adm): published ports are on the host `docker`, not localhost. `dev/startPostgres.sh` handles this.
 - `npm run typecheck`
 - `npm run preview`: http://localhost:3100/preview (no watch, so restart it after changes). Needs `CHROMIUM_PATH=/usr/bin/chromium`. Stop it with `pkill -f "^node --import tsx dev/preview.tsx"`: an unanchored pattern also matches the shell running the command.
 - `npm run dev`: needs the env vars listed in README
@@ -41,7 +42,9 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 
 - `package.json` must stay `"type": "module"` (octokit is ESM-only)
 - The host config is typed `any` on purpose: the reconciler's typings change with every React release
-- State is in memory only. A restart orphans mounted UIs: their clicks get a 410 and the server logs an error
+- Durability: `src/uiStore.ts` (Postgres, or memory for the preview) holds every UI (app, placement, last markdown, `useSavedState` values in `src/savedState.ts`) and every rendered picture. A click for a UI that isn't in memory restores it (`restoreUi`). If the restored markdown differs from the stored markdown, the click is NOT run: the UI is rewritten and a warning is logged.
+- Clickable element ids come from the React tree position (`treePositionId` in `src/markdownRenderer.ts`), not `useId`: on the client, `useId` is a global counter, so its ids change after a restart.
+- Killing dev processes: chaining `pkill` with a restart in one command has left the old process running more than once. Stop it, check it's gone, then start the new one in a separate command.
 - The api.github.com/markdown preview is unauthenticated, so it's limited to 60 requests/hour
 
 ## Verified on real GitHub (2026-12-20, NWylynko/github-ui issue #1, logged-out browser)

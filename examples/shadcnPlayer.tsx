@@ -1,7 +1,6 @@
 // A "now playing" card: gradients, icons and rounded art that plain markdown could never do.
-import { useState } from "react";
 import { Pause, Play, SkipBack, SkipForward, Heart } from "lucide-react";
-import { Rendered, Row } from "../src/index.ts";
+import { Rendered, Row, useSavedState } from "../src/index.ts";
 import { Button } from "./ui/button.tsx";
 import { Card } from "./ui/card.tsx";
 import { Progress } from "./ui/progress.tsx";
@@ -13,9 +12,9 @@ const QUEUE = [
 ];
 
 export function ShadcnPlayerApp() {
-  const [i, setI] = useState(0);
-  const [playing, setPlaying] = useState(true);
-  const [liked, setLiked] = useState<Record<number, boolean>>({});
+  const [i, setI] = useSavedState("i", 0);
+  const [playing, setPlaying] = useSavedState("playing", true);
+  const [liked, setLiked] = useSavedState<Record<number, boolean>>("liked", {});
   const track = QUEUE[i];
   const icon = (alt: string, onClick: () => void, node: React.ReactNode, variant: "ghost" | "default" = "ghost") => (
     <Rendered alt={alt} onClick={onClick}>

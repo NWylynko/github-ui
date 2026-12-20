@@ -1,7 +1,6 @@
 // shadcn/ui + Tailwind, rendered to pictures by headless Chromium via <Rendered>.
-import { useState } from "react";
 import { Rocket, RotateCcw, ScrollText } from "lucide-react";
-import { Rendered, Row } from "../src/index.ts";
+import { Rendered, Row, useSavedState } from "../src/index.ts";
 import { Badge } from "./ui/badge.tsx";
 import { Button } from "./ui/button.tsx";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card.tsx";
@@ -10,8 +9,8 @@ import { Progress } from "./ui/progress.tsx";
 const STAGES = ["Build", "Test", "Canary 5%", "Canary 50%", "Production"];
 
 export function ShadcnReleaseApp() {
-  const [stage, setStage] = useState(2);
-  const [rolledBack, setRolledBack] = useState(false);
+  const [stage, setStage] = useSavedState("stage", 2);
+  const [rolledBack, setRolledBack] = useSavedState("rolledBack", false);
   const done = stage >= STAGES.length;
   return (
     <>

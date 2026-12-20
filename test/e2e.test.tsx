@@ -5,17 +5,23 @@ import crypto from "node:crypto";
 import { startFakeGithub, makePrivateKey } from "../dev/fakeGithub.ts";
 import { createGithubUiServer } from "../src/index.ts";
 import { CounterApp } from "../examples/counter.tsx";
-import { Button, Row, Rendered, createRenderedImages } from "../src/index.ts";
+import {
+  Button,
+  Row,
+  Rendered,
+  Text,
+  createRenderedImages,
+  createPostgresUiStore,
+  useSavedState,
+} from "../src/index.ts";
+import { buttonClickUrl } from "../src/linkButtons.ts";
 import { useState } from "react";
-import os from "node:os";
-import path from "node:path";
-import { mkdtempSync } from "node:fs";
 import { Button as ShadButton } from "../examples/ui/button.tsx";
 import { Card, CardContent, CardTitle } from "../examples/ui/card.tsx";
 
 // Real shadcn components, rendered to pictures by a real headless Chromium.
 function ShadcnApp() {
-  const [deploys, setDeploys] = useState(0);
+  const [deploys, setDeploys] = useSavedState("deploys", 0);
   return (
     <>
       <Rendered alt={`Deploys: ${deploys}`}>
@@ -54,27 +60,59 @@ function GridApp() {
   );
 }
 
+// `count` is saved; `tab` is plain useState, so a restart forgets it (and with it, which buttons were on screen).
+function TabsWithCounterApp() {
+  const [count, setCount] = useSavedState("count", 0);
+  const [tab, setTab] = useState("A");
+  return (
+    <>
+      <Text>{`Tab ${tab}, count ${count}`}</Text>
+      <Button onClick={() => setTab(tab === "A" ? "B" : "A")}>Switch tab</Button>
+      {tab === "B" && <Button onClick={() => setCount((c) => c + 1)}>B only: add</Button>}
+    </>
+  );
+}
+
 const secret = "test-secret";
 const gh = await startFakeGithub();
 const server = http.createServer();
 await new Promise<void>((r) => server.listen(0, r));
 const publicUrl = `http://localhost:${(server.address() as any).port}`;
-const ui = createGithubUiServer({
-  appId: 1,
-  privateKey: makePrivateKey(),
-  webhookSecret: secret,
-  baseUrl: gh.baseUrl,
-  publicUrl,
-  apps: { counter: CounterApp, grid: GridApp, shadcn: ShadcnApp },
-  renderedImages: createRenderedImages({
-    chromiumPath: process.env.CHROMIUM_PATH ?? "/usr/bin/chromium",
-    stylesheet: "examples/ui/theme.css",
-    cacheDir: mkdtempSync(path.join(os.tmpdir(), "gh-ui-rendered-")),
-  }),
-});
-server.on("request", ui.handleRequest);
+const databaseUrl =
+  process.env.DATABASE_URL ??
+  (() => {
+    throw new Error("DATABASE_URL is not set: run the tests with `npm test` (it starts Postgres in Docker)");
+  })();
+const warnings: string[] = [];
+// A server process: its own database connection, Chromium and in-memory state. restartServer() swaps in a fresh one,
+// like a deploy, so only what's in Postgres carries over.
+function startUiServer() {
+  const store = createPostgresUiStore(databaseUrl);
+  return createGithubUiServer({
+    appId: 1,
+    privateKey,
+    webhookSecret: secret,
+    baseUrl: gh.baseUrl,
+    publicUrl,
+    apps: { counter: CounterApp, grid: GridApp, shadcn: ShadcnApp, tabs: TabsWithCounterApp },
+    store,
+    renderedImages: createRenderedImages({
+      chromiumPath: process.env.CHROMIUM_PATH ?? "/usr/bin/chromium",
+      stylesheet: "examples/ui/theme.css",
+      store,
+    }),
+    log: { info: () => {}, warn: (...a: unknown[]) => warnings.push(a.join(" ")), error: console.error },
+  });
+}
+const privateKey = makePrivateKey();
+let ui = startUiServer();
+server.on("request", (req, res) => ui.handleRequest(req, res));
+async function restartServer() {
+  await ui.close();
+  ui = startUiServer();
+}
 after(async () => {
-  await ui.renderedImages?.close();
+  await ui.close();
   server.close();
   await gh.close();
 });
@@ -254,4 +292,56 @@ test("Rendered turns any React (here shadcn + Tailwind) into themed pictures, cl
   assert.match(deploy.light, /\/gh-ui\/rendered\/[0-9a-f]+-light\.png$/);
   await click(deploy.href);
   assert.match(gh.comments.get(c.id)!.body, /alt="Deploys: 1"/);
+});
+
+test("a restarted server picks up where it left off (state in Postgres)", async () => {
+  await sendWebhook("issue_comment", { action: "created", sender: human, comment: { id: 4, body: "/gh-ui counter" } });
+  const c = [...gh.comments.values()].at(-1)!;
+  const now = () => gh.comments.get(c.id)!.body;
+  await click(findButton(now(), "Increment").href);
+  await click(findButton(now(), "Increment").href);
+  await click(findButton(now(), "Loud mode").href);
+  assert.match(now(), /Count: \*\*2!!!\*\*/);
+  await restartServer();
+  const res = await click(findButton(now(), "Increment").href);
+  assert.equal(res.status, 302, res.text);
+  assert.match(now(), /Count: \*\*3!!!\*\*/, "count and the toggle both survived the restart");
+});
+
+test("rendered pictures survive a restart (stored in Postgres)", async () => {
+  await sendWebhook("issue_comment", { action: "created", sender: human, comment: { id: 5, body: "/gh-ui shadcn" } });
+  const c = [...gh.comments.values()].at(-1)!;
+  const card = c.body.match(/<img alt="Deploys: 0" src="([^"]+)"/)![1];
+  await restartServer();
+  const png = await fetch(card);
+  assert.equal(png.status, 200);
+  assert.equal(png.headers.get("content-type"), "image/png");
+  await click(findButton(gh.comments.get(c.id)!.body, "Deploy").href);
+  assert.match(gh.comments.get(c.id)!.body, /alt="Deploys: 1"/);
+});
+
+test("if a restored UI doesn't match what's on GitHub, the click refreshes it instead of guessing", async () => {
+  await sendWebhook("issue_comment", { action: "created", sender: human, comment: { id: 6, body: "/gh-ui tabs" } });
+  const c = [...gh.comments.values()].at(-1)!;
+  const now = () => gh.comments.get(c.id)!.body;
+  await click(findButton(now(), "Switch tab").href);
+  assert.match(now(), /Tab B, count 0/);
+  const addLink = findButton(now(), "B only: add").href;
+  await restartServer();
+  warnings.length = 0;
+  const res = await click(addLink);
+  assert.equal(res.status, 302, "lands back on the page");
+  assert.match(now(), /Tab A, count 0/, "refreshed to the restored render; the click did not run");
+  assert.ok(
+    warnings.some((w) => w.includes("differs from")),
+    `expected a warning, got: ${warnings.join("\n")}`,
+  );
+  await click(findButton(now(), "Switch tab").href);
+  await click(findButton(now(), "B only: add").href);
+  assert.match(now(), /Tab B, count 1/, "and it works normally from there");
+});
+
+test("a click for a UI the database has never seen gets a 410", async () => {
+  const res = await click(buttonClickUrl(publicUrl, secret, "neverMounted1", "x", ""));
+  assert.equal(res.status, 410);
 });
