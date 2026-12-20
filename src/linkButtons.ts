@@ -10,11 +10,14 @@ export type ButtonImageParams = {
   variant: ButtonVariant;
   checked: boolean;
   theme: ButtonTheme;
+  /** Minimum width in px, so buttons in a grid line up. 0 = fit the label. */
+  minWidth: number;
 };
 const VARIANTS: ButtonVariant[] = ["default", "primary", "danger"];
 const THEMES: ButtonTheme[] = ["light", "dark"];
 const KINDS: ButtonKind[] = ["button", "toggle"];
 const MAX_LABEL = 100;
+const MAX_MIN_WIDTH = 600;
 
 const PALETTE = {
   light: {
@@ -36,11 +39,28 @@ const FONT = `-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,
 const FONT_SIZE = 14;
 const escapeXml = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-// No font metrics available server-side, so estimate the width from rough per-glyph classes of a 14px sans.
+// Glyph advance widths (in em) for ASCII 32..126, measured from Noto Sans at weight 500, which is in GitHub's font
+// stack. Viewers may get SF / Segoe UI instead, so the SVG also pins the text to this width with textLength: the
+// estimate only sets the button's size and the label can never overflow it.
+const ASCII_EM = [
+  0.26, 0.273, 0.429, 0.646, 0.572, 0.852, 0.737, 0.237, 0.312, 0.312, 0.548, 0.572, 0.273, 0.321, 0.272, 0.385, 0.572,
+  0.572, 0.572, 0.572, 0.572, 0.572, 0.572, 0.572, 0.572, 0.572, 0.272, 0.273, 0.572, 0.572, 0.572, 0.447, 0.899, 0.655,
+  0.654, 0.635, 0.731, 0.557, 0.528, 0.727, 0.748, 0.354, 0.29, 0.632, 0.534, 0.918, 0.776, 0.784, 0.61, 0.784, 0.632,
+  0.55, 0.562, 0.738, 0.615, 0.941, 0.611, 0.584, 0.574, 0.33, 0.385, 0.33, 0.572, 0.434, 0.306, 0.572, 0.62, 0.491,
+  0.62, 0.574, 0.357, 0.62, 0.627, 0.27, 0.27, 0.559, 0.27, 0.947, 0.627, 0.611, 0.62, 0.62, 0.423, 0.486, 0.383, 0.627,
+  0.527, 0.807, 0.543, 0.528, 0.477, 0.384, 0.551, 0.384, 0.572,
+];
+const EMOJI = /\p{Extended_Pictographic}/u;
 function estimateLabelWidth(label: string) {
   let em = 0;
-  for (const ch of label)
-    em += /[iljtf.,:;'|!I ]/.test(ch) ? 0.32 : /[mwMW@]/.test(ch) ? 0.86 : /[A-Z0-9]/.test(ch) ? 0.66 : 0.55;
+  for (const ch of label) {
+    const code = ch.codePointAt(0)!;
+    if (code >= 32 && code < 127) em += ASCII_EM[code - 32];
+    else if (EMOJI.test(ch)) em += 1.25;
+    else if (code === 0xfe0f || code === 0x200d)
+      continue; // emoji variation selector / joiner: no width of its own
+    else em += 0.85; // arrows, dashes, accented letters: roughly this wide in Noto Sans
+  }
   return Math.ceil(em * FONT_SIZE);
 }
 
@@ -54,7 +74,7 @@ export function renderButtonSvg(p: ButtonImageParams) {
     gap = 8;
   const textW = estimateLabelWidth(p.label);
   const leading = p.kind === "toggle" ? switchW + gap : 0;
-  const width = padX * 2 + leading + textW;
+  const width = Math.max(padX * 2 + leading + textW, p.minWidth);
   const toggle =
     p.kind !== "toggle"
       ? ""
@@ -69,7 +89,8 @@ export function renderButtonSvg(p: ButtonImageParams) {
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeXml(p.label)}">` +
     `<rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="6" fill="${colors.bg}" stroke="${colors.border}"/>` +
     toggle +
-    `<text x="${padX + leading}" y="${height / 2}" dominant-baseline="central" font-family="${FONT}" font-size="${FONT_SIZE}" font-weight="500" fill="${colors.fg}">${escapeXml(p.label)}</text></svg>`
+    (p.kind === "toggle" ? `<text x="${padX + leading}"` : `<text x="${width / 2}" text-anchor="middle"`) +
+    ` y="${height / 2}" textLength="${textW}" lengthAdjust="spacing" dominant-baseline="central" font-family="${FONT}" font-size="${FONT_SIZE}" font-weight="500" fill="${colors.fg}">${escapeXml(p.label)}</text></svg>`
   );
 }
 
@@ -81,6 +102,7 @@ export function buttonImageUrl(publicUrl: string, p: ButtonImageParams) {
     variant: p.variant,
     checked: p.checked ? "1" : "0",
     theme: p.theme,
+    ...(p.minWidth ? { w: String(p.minWidth) } : {}),
   });
   return `${publicUrl}/gh-ui/button.svg?${q}`;
 }
@@ -93,7 +115,10 @@ export function parseButtonImageParams(q: URLSearchParams): ButtonImageParams | 
   if (!KINDS.includes(kind)) return `kind must be one of ${KINDS}`;
   if (!VARIANTS.includes(variant)) return `variant must be one of ${VARIANTS}`;
   if (!THEMES.includes(theme)) return `theme must be one of ${THEMES}`;
-  return { label, kind, variant, theme, checked: q.get("checked") === "1" };
+  const minWidth = Number(q.get("w") ?? 0);
+  if (!Number.isInteger(minWidth) || minWidth < 0 || minWidth > MAX_MIN_WIDTH)
+    return `w must be an integer 0-${MAX_MIN_WIDTH}`;
+  return { label, kind, variant, theme, minWidth, checked: q.get("checked") === "1" };
 }
 
 // ---- signed click links: stop anyone hand-crafting clicks for elements/values we never rendered ----

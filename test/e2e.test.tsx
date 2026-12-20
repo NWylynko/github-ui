@@ -5,6 +5,30 @@ import crypto from "node:crypto";
 import { startFakeGithub, makePrivateKey } from "../dev/fakeGithub.ts";
 import { createGithubUiServer } from "../src/index.ts";
 import { CounterApp } from "../examples/counter.tsx";
+import { Button, Row } from "../src/index.ts";
+
+function GridApp() {
+  return (
+    <>
+      <Row>
+        <Button minWidth={44} onClick={() => {}}>
+          X
+        </Button>
+        <Button minWidth={44} onClick={() => {}}>
+          O
+        </Button>
+      </Row>
+      <Row>
+        <Button minWidth={44} onClick={() => {}}>
+          ·
+        </Button>
+        <Button minWidth={44} onClick={() => {}}>
+          X
+        </Button>
+      </Row>
+    </>
+  );
+}
 
 const secret = "test-secret";
 const gh = await startFakeGithub();
@@ -17,7 +41,7 @@ const ui = createGithubUiServer({
   webhookSecret: secret,
   baseUrl: gh.baseUrl,
   publicUrl,
-  apps: { counter: CounterApp },
+  apps: { counter: CounterApp, grid: GridApp },
 });
 server.on("request", ui.handleRequest);
 after(async () => {
@@ -168,4 +192,17 @@ test("an issue whose description isn't a slash command is left alone", async () 
     issue: { number: 10, body: "please fix /gh-ui counter thing", html_url: "https://github.com/octo/demo/issues/10" },
   });
   assert.equal(gh.writes.length, before);
+});
+
+test("Rows stack tightly (hard line breaks) and minWidth gives equal-width cells", async () => {
+  await sendWebhook("issue_comment", { action: "created", sender: human, comment: { id: 2, body: "/gh-ui grid" } });
+  const grid = [...gh.comments.values()].at(-1)!.body;
+  assert.equal(grid.split("\n").length, 2, `one paragraph, two lines:\n${grid}`);
+  assert.match(grid, /<\/a>\\\n<a /, "rows joined by a markdown hard break");
+  const widths = await Promise.all(
+    ["X", "O", "·"].map(
+      async (alt) => (await (await fetch(findButton(grid, alt).light)).text()).match(/width="(\d+)"/)![1],
+    ),
+  );
+  assert.deepEqual(new Set(widths).size, 1, `cell widths differ: ${widths}`);
 });

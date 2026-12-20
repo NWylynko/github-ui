@@ -100,6 +100,7 @@ export type ButtonElementProps = {
   kind: "button" | "toggle";
   variant: "default" | "primary" | "danger";
   checked: boolean;
+  minWidth: number;
   onClick?: () => void | Promise<void>;
   onChange?: (checked: boolean) => void | Promise<void>;
 };
@@ -115,13 +116,15 @@ function serializeMdNode(n: MdNode, renderButton: RenderButtonMarkdown): string 
       return children.map((c: MdNode) => serializeMdNode(c, renderButton)).join("");
     case "gh-button":
       return renderButton({ ...props, label: textOf(children) });
+    case "gh-row":
+      return serializeBlocks(children, renderButton);
     case "gh-details":
       return `<details><summary>${props.summary}</summary>\n\n${serializeBlocks(children, renderButton)}\n\n</details>`;
     default:
       throw new Error(`gh-ui: unknown host element <${n.type}>`);
   }
 }
-// Text runs concatenate, consecutive buttons share a line (a button row), everything else is its own paragraph.
+// Text runs concatenate, consecutive buttons share a line, consecutive Rows stack tightly, everything else is a paragraph.
 function serializeBlocks(nodes: MdNode[], renderButton: RenderButtonMarkdown): string {
   let out = "";
   let prev: MdNode | undefined;
@@ -132,7 +135,9 @@ function serializeBlocks(nodes: MdNode[], renderButton: RenderButtonMarkdown): s
           ? ""
           : prev.type === "gh-button" && n.type === "gh-button"
             ? " "
-            : "\n\n";
+            : prev.type === "gh-row" && n.type === "gh-row"
+              ? "\\\n" // markdown hard line break: consecutive Rows stack tightly, like a grid
+              : "\n\n";
     out += serializeMdNode(n, renderButton);
     prev = n;
   }

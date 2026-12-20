@@ -14,6 +14,10 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 - `src/githubUiServer.ts`: `/gh-ui <app>` webhook mounts a UI under a random `uiId`. `handleRequest` routes `/gh-ui/button.svg`, `/gh-ui/click` (serialised per UI, then a 302 to the comment's `html_url`), and webhooks.
 - `dev/browser/measureClickJump.js`: run with the browser MCP `browser_run_code_unsafe` (`filename`) while an issue is open. It logs every frame's scroll and button position after a click. Prettier-ignored, because the tool rejects a trailing `;`.
 - `dev/expireUiComment.ts` (`npm run expire-comment -- <appId> <key> <owner/repo> <commentId>`): marks a comment UI orphaned by a restart as expired.
+- `examples/*.tsx`: one example app per file, registered in `examples/index.ts` (used by the server, the preview and the README).
+- README gallery: run `npm run preview` (with `GITHUB_TOKEN=$(node --import tsx dev/printInstallationToken.ts <appId> <key> <owner/repo>)` to avoid the 60/h limit), then run `dev/browser/captureGallery.js` with the browser MCP tool. It clicks each example into a nice state and writes `docs/examples/<name>-{light,dark}.png` at 2x. Then `npm run readme-gallery` regenerates the README section between the gallery markers. Every app in `examples/index.ts` needs an entry in `dev/buildReadmeGallery.ts`.
+- Screenshot fonts: the headless browser only had DejaVu. Noto Sans, Noto Sans Mono and Noto Color Emoji are in `~/.local/share/fonts` (they survive restarts). Restart the browser (`browser_close`) after adding fonts.
+- Button label widths: `ASCII_EM` in `src/linkButtons.ts` was measured from Noto Sans 500 in the browser. The SVG also sets `textLength`, so labels never overflow whatever font the viewer has.
 - `dev/fakeGithub.ts`: fake GitHub REST API. `dev/preview.tsx`: local clickable preview, rendered through GitHub's real markdown API, with camo URLs decoded back to localhost.
 - `test/e2e.test.tsx`: signed webhooks plus real HTTP clicks against the server and the fake GitHub.
 

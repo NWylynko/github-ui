@@ -60,7 +60,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
       onError: (e) => log.error(`[gh-ui] render error in ui ${uiId}`, e),
       renderButton: (b) => {
         const value = b.kind === "toggle" ? (b.checked ? "0" : "1") : "";
-        const img = { label: b.label, kind: b.kind, variant: b.variant, checked: b.checked };
+        const img = { label: b.label, kind: b.kind, variant: b.variant, checked: b.checked, minWidth: b.minWidth };
         return linkButtonHtml(
           linkButtonAnchorId(uiId, b.id),
           buttonClickUrl(publicUrl, opts.webhookSecret, uiId, b.id, value),

@@ -1,7 +1,7 @@
 import http from "node:http";
 import { readFileSync } from "node:fs";
 import { createGithubUiServer } from "../src/index.ts";
-import { CounterApp } from "./counter.tsx";
+import { exampleApps } from "./index.ts";
 
 const env = (k: string) =>
   process.env[k] ??
@@ -13,7 +13,7 @@ const ui = createGithubUiServer({
   privateKey: readFileSync(env("GITHUB_APP_PRIVATE_KEY_PATH"), "utf8"),
   webhookSecret: env("GITHUB_WEBHOOK_SECRET"),
   publicUrl: env("PUBLIC_URL"),
-  apps: { counter: CounterApp },
+  apps: exampleApps,
 });
 const port = Number(process.env.PORT ?? 3000);
 http
