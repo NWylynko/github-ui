@@ -46,11 +46,11 @@ const unescapeHtml = (s: string) =>
   s.replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">");
 // Find the link-button whose <img alt> matches, the way a user finds it on screen.
 function findButton(body: string, alt: string) {
-  for (const [, href, inner] of body.matchAll(/<a href="([^"]+)">(.*?)<\/a>/gs)) {
+  for (const [, id, href, inner] of body.matchAll(/<a id="([^"]+)" href="([^"]+)">(.*?)<\/a>/gs)) {
     if (inner.includes(`alt="${alt}"`)) {
       const light = unescapeHtml(inner.match(/<img [^>]*src="([^"]+)"/)![1]);
       const dark = unescapeHtml(inner.match(/<source media="\(prefers-color-scheme: dark\)" srcset="([^"]+)"/)![1]);
-      return { href: unescapeHtml(href), light, dark };
+      return { id, href: unescapeHtml(href), light, dark };
     }
   }
   assert.fail(`no button "${alt}" in:\n${body}`);
@@ -95,10 +95,16 @@ test("clicking a Button runs onClick, updates the comment, then redirects back t
   const res = await click(findButton(body(), "Increment").href);
   assert.equal(res.status, 302);
   // GitHub edge-caches issue pages for logged-out visitors by URL for a few seconds; a unique query
-  // param on every redirect forces a fresh page while keeping the #issuecomment anchor.
+  // param on every redirect forces a fresh page.
   const back = new URL(res.location!);
   const expected = new URL(comment.html_url);
-  assert.equal(back.origin + back.pathname + back.hash, expected.origin + expected.pathname + expected.hash);
+  assert.equal(back.origin + back.pathname, expected.origin + expected.pathname);
+  // Land on the clicked button itself. GitHub prefixes user ids with "user-content-"; that id is in the
+  // server-rendered HTML, so the browser can jump to it while parsing instead of waiting for GitHub's JS.
+  const inc = findButton(body(), "Increment");
+  assert.match(inc.id, /^gh-ui-/);
+  assert.equal(inc.id, inc.id.toLowerCase(), "GitHub lowercases ids, so the fragment would miss");
+  assert.equal(back.hash, `#user-content-${inc.id}`);
   assert.match(back.searchParams.get("gh-ui") ?? "", /^\w{8,}$/);
   const again = new URL((await click(findButton(body(), "Increment").href)).location!);
   assert.notEqual(again.searchParams.get("gh-ui"), back.searchParams.get("gh-ui"));

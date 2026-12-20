@@ -6,7 +6,8 @@
     "typecheck": "tsc",
     "dev": "node --import tsx --watch examples/server.tsx",
     "preview": "node --import tsx dev/preview.tsx",
-    "check-app": "node --import tsx dev/checkGithubApp.ts"
+    "check-app": "node --import tsx dev/checkGithubApp.ts",
+    "expire-comment": "node --import tsx dev/expireUiComment.ts"
   },
   "repository": {
     "type": "git",

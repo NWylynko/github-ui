@@ -125,7 +125,11 @@ export function verifyClickParams(secret: string, q: URLSearchParams) {
 
 const escapeAttr = (s: string) =>
   s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+/** GitHub keeps ids but lowercases them and prefixes "user-content-"; the fragment must match exactly. */
+export const linkButtonAnchorId = (uiId: string, elementId: string) => `gh-ui-${uiId}-${elementId}`.toLowerCase();
+export const linkButtonFragment = (uiId: string, elementId: string) =>
+  `user-content-${linkButtonAnchorId(uiId, elementId)}`;
 /** Single line on purpose: a blank line inside would end the inline HTML and break the markdown. */
-export function linkButtonHtml(href: string, alt: string, lightSrc: string, darkSrc: string) {
-  return `<a href="${escapeAttr(href)}"><picture><source media="(prefers-color-scheme: dark)" srcset="${escapeAttr(darkSrc)}"><img alt="${escapeAttr(alt)}" src="${escapeAttr(lightSrc)}"></picture></a>`;
+export function linkButtonHtml(anchorId: string, href: string, alt: string, lightSrc: string, darkSrc: string) {
+  return `<a id="${escapeAttr(anchorId)}" href="${escapeAttr(href)}"><picture><source media="(prefers-color-scheme: dark)" srcset="${escapeAttr(darkSrc)}"><img alt="${escapeAttr(alt)}" src="${escapeAttr(lightSrc)}"></picture></a>`;
 }

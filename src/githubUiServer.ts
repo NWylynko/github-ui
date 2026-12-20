@@ -9,6 +9,8 @@ import { createMarkdownRoot, type MarkdownRoot } from "./markdownRenderer.ts";
 import {
   buttonClickUrl,
   buttonImageUrl,
+  linkButtonAnchorId,
+  linkButtonFragment,
   linkButtonHtml,
   parseButtonImageParams,
   renderButtonSvg,
@@ -58,6 +60,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
         const value = b.kind === "toggle" ? (b.checked ? "0" : "1") : "";
         const img = { label: b.label, kind: b.kind, variant: b.variant, checked: b.checked };
         return linkButtonHtml(
+          linkButtonAnchorId(uiId, b.id),
           buttonClickUrl(publicUrl, opts.webhookSecret, uiId, b.id, value),
           b.label,
           buttonImageUrl(publicUrl, { ...img, theme: "light" }),
@@ -151,9 +154,12 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
         return sendText(res, 500, "gh-ui: the click failed on the server, see server logs.");
       }
       // GitHub edge-caches issue pages for logged-out visitors (keyed by URL) for several seconds, which would show
-      // the pre-click state. A unique, ignored query param forces a fresh page; the #issuecomment anchor still works.
+      // the pre-click state, so add a unique, ignored query param. Land on the clicked button's own anchor: it's in
+      // the server-rendered HTML, so the browser jumps there while parsing. "#issuecomment-…" is only handled by
+      // GitHub's JS after load (page shows the top, then smooth-scrolls, then corrects).
       const back = new URL(ui.commentUrl);
       back.searchParams.set("gh-ui", crypto.randomBytes(6).toString("hex"));
+      back.hash = linkButtonFragment(ui.uiId, click.elementId);
       res.writeHead(302, { location: back.toString(), "cache-control": "no-store" });
       return res.end();
     }
