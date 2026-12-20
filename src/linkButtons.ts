@@ -155,13 +155,10 @@ export const linkButtonAnchorId = (uiId: string, elementId: string) => `gh-ui-${
 export const linkButtonFragment = (uiId: string, elementId: string) =>
   `user-content-${linkButtonAnchorId(uiId, elementId)}`;
 /** A themed <picture>. Single line on purpose: a blank line inside would end the inline HTML and break the markdown. */
-export function themedPictureHtml(
-  alt: string,
-  lightSrc: string,
-  darkSrc: string,
-  size?: { width: number; height: number },
-) {
-  const dims = size ? ` width="${size.width}" height="${size.height}"` : "";
+export function themedPictureHtml(alt: string, lightSrc: string, darkSrc: string, size?: { width: number }) {
+  // Width only (the PNG is 2x, so this shows it at CSS size). A height attribute would stay fixed when a narrow
+  // screen shrinks the width (GitHub mobile), squashing the picture sideways.
+  const dims = size ? ` width="${size.width}"` : "";
   return `<picture><source media="(prefers-color-scheme: dark)" srcset="${escapeAttr(darkSrc)}"><img alt="${escapeAttr(alt)}" src="${escapeAttr(lightSrc)}"${dims}></picture>`;
 }
 export function linkButtonHtml(
@@ -170,7 +167,7 @@ export function linkButtonHtml(
   alt: string,
   lightSrc: string,
   darkSrc: string,
-  size?: { width: number; height: number },
+  size?: { width: number },
 ) {
   return `<a id="${escapeAttr(anchorId)}" href="${escapeAttr(href)}">${themedPictureHtml(alt, lightSrc, darkSrc, size)}</a>`;
 }

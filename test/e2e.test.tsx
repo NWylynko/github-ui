@@ -240,8 +240,9 @@ test("Rows stack tightly (hard line breaks) and minWidth gives equal-width cells
 test("Rendered turns any React (here shadcn + Tailwind) into themed pictures, clickable with onClick", async () => {
   await sendWebhook("issue_comment", { action: "created", sender: human, comment: { id: 3, body: "/gh-ui shadcn" } });
   const c = [...gh.comments.values()].at(-1)!;
-  const card = c.body.match(/<img alt="Deploys: 0" src="([^"]+)" width="(\d+)" height="(\d+)">/);
-  assert.ok(card, `no rendered card image in:\n${c.body}`);
+  // Width only: a height attribute makes narrow screens (the GitHub mobile app) squash the picture sideways.
+  const card = c.body.match(/<img alt="Deploys: 0" src="([^"]+)" width="(\d+)">/);
+  assert.ok(card, `no rendered card image (with width and no height) in:\n${c.body}`);
   assert.ok(Number(card[2]) > 200, "card keeps its CSS width");
   const png = await fetch(card[1]);
   assert.equal(png.status, 200);

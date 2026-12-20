@@ -5,17 +5,18 @@ import { exampleApps } from "../examples/index.ts";
 
 const GALLERY: Record<string, { title: string; file: string; blurb: string }> = {
   "shadcn-release": {
-    title: "shadcn: release rollout",
+    title: "Release rollout",
     file: "shadcnRelease.tsx",
-    blurb: "Real shadcn/ui `Card`, `Badge`, `Progress` and `Button`, with lucide icons, drawn by `<Rendered>`.",
+    blurb:
+      "A card, badge, progress bar and icon buttons from a React UI library (shadcn-style here), drawn by `<Rendered>`.",
   },
   "shadcn-analytics": {
-    title: "shadcn: analytics dashboard",
+    title: "Analytics dashboard",
     file: "shadcnAnalytics.tsx",
     blurb: "Tailwind stat tiles and a gradient bar chart. The range buttons are shadcn buttons too.",
   },
   "shadcn-player": {
-    title: "shadcn: music player",
+    title: "Music player",
     file: "shadcnPlayer.tsx",
     blurb: "Gradients, shadows and icon buttons: anything a browser can draw.",
   },
@@ -112,7 +113,7 @@ const showcase = `<p>${themedShot(SHOWCASE[0], 640)}</p>
 <td valign="top" width="50%">${themedShot(SHOWCASE[2], 400)}</td>
 </tr></table>
 
-Each of these is a plain React component using [shadcn/ui](https://ui.shadcn.com), Tailwind and lucide icons, as GitHub renders it, buttons and all. Click a screenshot for its code, or see [how it works](#bring-your-own-ui-library-shadcn-tailwind-).`;
+Each of these is a plain React component built from an off-the-shelf UI library, Tailwind and an icon set, as GitHub renders it, buttons and all. Swap in whatever library you use. Click a screenshot for its code, or see [how it works](#bring-your-own-ui-library).`;
 
 /** Replace the text between two marker comments in the README. */
 function replaceBetweenMarkers(readme: string, start: string, end: string, content: string) {

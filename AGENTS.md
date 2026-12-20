@@ -59,7 +59,12 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 - Per click, the server spends 550–750ms, nearly all of it in GitHub's PATCH. Click to new page is about 1.4–1.5s.
 - `PATCH /repos/{o}/{r}/issues/{n}` logs an octokit deprecation warning for the current API version (removal scheduled for 2028-03-10).
 
+## Verified in the GitHub mobile app (iOS, 2026-12-20, by Nick)
+
+- Rendered pictures show in the app's dark theme, and clicks work.
+- An `<img>` with both `width` and `height` gets squashed sideways when the screen is narrower than `width`. Rendered pictures carry `width` only, so the height follows.
+
 ## Unverified on real GitHub
 
 - Logged-in view (it probably bypasses the edge cache)
-- GitHub mobile app: whether links open in an in-app browser and how it returns
+- GitHub mobile app: whether links open in an in-app browser, and where you end up after a click
