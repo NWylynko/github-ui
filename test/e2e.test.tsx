@@ -94,15 +94,22 @@ test("button images are SVGs that contain the label and escape it", async () => 
 test("clicking a Button runs onClick, updates the comment, then redirects back to it", async () => {
   const res = await click(findButton(body(), "Increment").href);
   assert.equal(res.status, 302);
-  assert.equal(res.location, comment.html_url);
-  assert.match(body(), /Count: \*\*1\*\*/);
+  // GitHub edge-caches issue pages for logged-out visitors by URL for a few seconds; a unique query
+  // param on every redirect forces a fresh page while keeping the #issuecomment anchor.
+  const back = new URL(res.location!);
+  const expected = new URL(comment.html_url);
+  assert.equal(back.origin + back.pathname + back.hash, expected.origin + expected.pathname + expected.hash);
+  assert.match(back.searchParams.get("gh-ui") ?? "", /^\w{8,}$/);
+  const again = new URL((await click(findButton(body(), "Increment").href)).location!);
+  assert.notEqual(again.searchParams.get("gh-ui"), back.searchParams.get("gh-ui"));
+  assert.match(body(), /Count: \*\*2\*\*/);
 });
 
 test("clicking a Toggle flips it and its image shows the new state", async () => {
   const before = findButton(body(), "Loud mode");
   assert.equal(new URL(before.light).searchParams.get("checked"), "0");
   await click(before.href);
-  assert.match(body(), /Count: \*\*1!!!\*\*/);
+  assert.match(body(), /Count: \*\*2!!!\*\*/);
   assert.equal(new URL(findButton(body(), "Loud mode").light).searchParams.get("checked"), "1");
 });
 
@@ -117,5 +124,5 @@ test("a tampered click link is rejected and changes nothing", async () => {
 test("concurrent clicks are serialized and none are lost", async () => {
   const { href } = findButton(body(), "Increment");
   await Promise.all([click(href), click(href)]);
-  assert.match(body(), /Count: \*\*3!!!\*\*/);
+  assert.match(body(), /Count: \*\*4!!!\*\*/);
 });

@@ -150,7 +150,11 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
         log.error(`[gh-ui] ui ${ui.uiId}: click handler failed`, e);
         return sendText(res, 500, "gh-ui: the click failed on the server, see server logs.");
       }
-      res.writeHead(302, { location: ui.commentUrl, "cache-control": "no-store" });
+      // GitHub edge-caches issue pages for logged-out visitors (keyed by URL) for several seconds, which would show
+      // the pre-click state. A unique, ignored query param forces a fresh page; the #issuecomment anchor still works.
+      const back = new URL(ui.commentUrl);
+      back.searchParams.set("gh-ui", crypto.randomBytes(6).toString("hex"));
+      res.writeHead(302, { location: back.toString(), "cache-control": "no-store" });
       return res.end();
     }
     return webhookMiddleware(req, res);

@@ -52,7 +52,7 @@ This uses a fake GitHub and the real server. The comment is rendered by GitHub's
 
 ## Limits
 
-- Each click leaves the page and comes back: about 1–2s, mostly octokit throttling writes to 1/s as GitHub asks.
+- Each click leaves the page and comes back: about 1.5s from click to updated page, measured on github.com.
 - Clicks are anonymous. Links are signed, so they can't be forged, but anyone who can see the comment can click.
 - UI state is in memory. After a restart, old UIs answer clicks with a 410 and the server logs an error.
 - Mobile app: untested.

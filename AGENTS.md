@@ -25,6 +25,7 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 - Local secrets live outside the repo in `~/github-ui-secrets/` (`webhook-secret`, `private-key.pem`). The dev app is `jsx-github-ui`, id 6307564
 
 ## Public URL (dev)
+
 - Use a Cloudflare quick tunnel: `~/.local/bin/cloudflared tunnel --no-autoupdate --url http://localhost:3000`. It's installed under ~ so it survives restarts. The URL changes every time the tunnel restarts, so update `PUBLIC_URL` and the GitHub App's webhook URL when it does.
 - This machine's DNS lags behind on new `*.trycloudflare.com` names. Test with `curl --resolve <host>:443:<ip>`, using the IP from `cloudflare-dns.com/dns-query`.
 
@@ -35,7 +36,14 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 - State is in memory only. A restart orphans mounted UIs: their clicks get a 410 and the server logs an error
 - The api.github.com/markdown preview is unauthenticated, so it's limited to 60 requests/hour
 
+## Verified on real GitHub (2026-12-20, NWylynko/github-ui issue #1, logged-out browser)
+
+- Link buttons render natively in light and dark (`<picture>` becomes `themed-picture`, which follows GitHub's theme). Camo fetches the SVGs fine through the tunnel.
+- 8/8 chained clicks landed on the correct new state. Click to updated page took 1.4–1.7s.
+- GitHub edge-caches issue HTML for logged-out visitors, keyed by URL, for several seconds (up to ~20s observed). The cache varies on browser headers, so plain curl doesn't hit it. The fix is a unique `?gh-ui=<nonce>` on every redirect back.
+- GitHub's issue page swaps the comment DOM once, about 0.5s after load (when its scripts take over), then stays stable. In Playwright, wait about 1.5s after landing before clicking, otherwise the click hits a detached node. `page.goto` to the same URL with only the `#fragment` changed does not reload.
+
 ## Unverified on real GitHub
 
-- Click → redirect back to the comment on github.com. Does the page show the updated comment immediately?
+- Logged-in view (it probably bypasses the edge cache)
 - GitHub mobile app: whether links open in an in-app browser and how it returns
