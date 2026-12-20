@@ -6,12 +6,14 @@ import { App, Octokit } from "octokit";
 import { createNodeMiddleware } from "@octokit/webhooks";
 import { createElement, type ComponentType } from "react";
 import { createMarkdownRoot, type MarkdownRoot } from "./markdownRenderer.ts";
+import type { RenderedImage, RenderedImages } from "./renderedImages.ts";
 import {
   buttonClickUrl,
   buttonImageUrl,
   linkButtonAnchorId,
   linkButtonFragment,
   linkButtonHtml,
+  themedPictureHtml,
   parseButtonImageParams,
   renderButtonSvg,
   verifyClickParams,
@@ -24,6 +26,8 @@ export type GithubUiServerOptions = {
   /** Public origin of this server (no trailing slash). Button links and images point here. */
   publicUrl: string;
   apps: Record<string, ComponentType>;
+  /** Needed by apps that use <Rendered> (shadcn, Tailwind, any React as pictures). See createRenderedImages. */
+  renderedImages?: RenderedImages;
   baseUrl?: string;
   command?: string;
   log?: Pick<Console, "info" | "warn" | "error">;
@@ -33,6 +37,8 @@ type UiPlacement = { kind: "comment"; commentId: number } | { kind: "description
 type MountedUi = {
   uiId: string;
   root: MarkdownRoot;
+  /** Renders <Rendered> pictures that changed, then the markdown. Always use this rather than root.markdown(). */
+  renderMarkdown: () => Promise<string>;
   lastBody: string;
   owner: string;
   repo: string;
@@ -56,6 +62,10 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
   const mounted = new Map<string, MountedUi>();
 
   function mountUi(uiId: string, Component: ComponentType) {
+    // Images for <Rendered> pictures, keyed by element id; filled before each markdown pass.
+    const renderedById = new Map<string, RenderedImage>();
+    const clickUrl = (elementId: string, value: string) =>
+      buttonClickUrl(publicUrl, opts.webhookSecret, uiId, elementId, value);
     const root = createMarkdownRoot({
       onError: (e) => log.error(`[gh-ui] render error in ui ${uiId}`, e),
       renderButton: (b) => {
@@ -63,15 +73,36 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
         const img = { label: b.label, kind: b.kind, variant: b.variant, checked: b.checked, minWidth: b.minWidth };
         return linkButtonHtml(
           linkButtonAnchorId(uiId, b.id),
-          buttonClickUrl(publicUrl, opts.webhookSecret, uiId, b.id, value),
+          clickUrl(b.id, value),
           b.label,
           buttonImageUrl(publicUrl, { ...img, theme: "light" }),
           buttonImageUrl(publicUrl, { ...img, theme: "dark" }),
         );
       },
+      renderRendered: (r) => {
+        const image = renderedById.get(r.id);
+        if (!image) throw new Error(`gh-ui: <Rendered alt="${r.alt}"> was not prepared before rendering markdown`);
+        const light = opts.renderedImages!.imageUrl(publicUrl, image.hash, "light");
+        const dark = opts.renderedImages!.imageUrl(publicUrl, image.hash, "dark");
+        return r.onClick
+          ? linkButtonHtml(linkButtonAnchorId(uiId, r.id), clickUrl(r.id, ""), r.alt, light, dark, image)
+          : themedPictureHtml(r.alt, light, dark, image);
+      },
     });
     root.render(createElement(Component));
-    return root;
+    async function renderMarkdown() {
+      const rendered = root.rendered();
+      if (rendered.length && !opts.renderedImages)
+        throw new Error(
+          `gh-ui: ui ${uiId} uses <Rendered> but the server has no renderedImages (see createRenderedImages)`,
+        );
+      renderedById.clear();
+      await Promise.all(
+        rendered.map(async (r) => renderedById.set(r.id, await opts.renderedImages!.prepare(r.element))),
+      );
+      return root.markdown();
+    }
+    return { root, renderMarkdown };
   }
 
   /** "/gh-ui <app>" (the whole text) -> the app component, or null if the text isn't a command for us. */
@@ -96,15 +127,16 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
     const found = parseUiCommand(payload.comment.body);
     if (!found) return;
     const uiId = newUiId();
-    const root = mountUi(uiId, found.Component);
+    const { root, renderMarkdown } = mountUi(uiId, found.Component);
     const owner = payload.repository.owner.login,
       repo = payload.repository.name;
-    const body = root.markdown();
+    const body = await renderMarkdown();
     const { data } = await octokit.rest.issues.createComment({ owner, repo, issue_number: payload.issue.number, body });
     registerUi(
       {
         uiId,
         root,
+        renderMarkdown,
         lastBody: body,
         owner,
         repo,
@@ -125,15 +157,16 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
     const found = parseUiCommand(target.body);
     if (!found) return;
     const uiId = newUiId();
-    const root = mountUi(uiId, found.Component);
+    const { root, renderMarkdown } = mountUi(uiId, found.Component);
     const owner = payload.repository.owner.login,
       repo = payload.repository.name;
-    const body = root.markdown();
+    const body = await renderMarkdown();
     await octokit.rest.issues.update({ owner, repo, issue_number: target.number, body });
     registerUi(
       {
         uiId,
         root,
+        renderMarkdown,
         lastBody: body,
         owner,
         repo,
@@ -163,7 +196,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
     );
     if (button.kind === "toggle") await ui.root.act(() => button.onChange!(value === "1"));
     else await ui.root.act(() => button.onClick!());
-    const body = ui.root.markdown();
+    const body = await ui.renderMarkdown();
     if (body === ui.lastBody) return;
     const octokit = await app.getInstallationOctokit(ui.installationId);
     const tWrite = performance.now();
@@ -198,6 +231,16 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
       if (typeof params === "string") return sendText(res, 400, `gh-ui: bad button image params: ${params}`);
       res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "public, max-age=31536000, immutable" });
       return res.end(renderButtonSvg(params));
+    }
+    if (req.method === "GET" && url.pathname.startsWith("/gh-ui/rendered/")) {
+      const png = opts.renderedImages ? await opts.renderedImages.readPng(url.pathname) : null;
+      if (png === null) return sendText(res, 404, "gh-ui: not a rendered image path");
+      if (png === "missing") {
+        log.warn(`[gh-ui] rendered image ${url.pathname} is not in the cache`);
+        return sendText(res, 404, "gh-ui: rendered image not found");
+      }
+      res.writeHead(200, { "content-type": "image/png", "cache-control": "public, max-age=31536000, immutable" });
+      return res.end(png);
     }
     if (req.method === "GET" && url.pathname === "/gh-ui/click") {
       const click = verifyClickParams(opts.webhookSecret, url.searchParams);
@@ -241,5 +284,5 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
     return webhookMiddleware(req, res);
   }
 
-  return { app, mounted, handleRequest };
+  return { app, mounted, handleRequest, renderedImages: opts.renderedImages };
 }

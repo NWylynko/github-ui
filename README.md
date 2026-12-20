@@ -612,6 +612,276 @@ export function TabsApp() {
 
 </details>
 
+### shadcn: release rollout
+
+Real shadcn/ui `Card`, `Badge`, `Progress` and `Button`, with lucide icons, drawn by `<Rendered>`. Try it: `/gh-ui shadcn-release`
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/examples/shadcn-release-dark.png">
+  <img alt="shadcn: release rollout example rendered in a GitHub comment" src="docs/examples/shadcn-release-light.png" width="640">
+</picture>
+
+<details><summary>Code: <a href="examples/shadcnRelease.tsx"><code>examples/shadcnRelease.tsx</code></a></summary>
+
+```tsx
+// shadcn/ui + Tailwind, rendered to pictures by headless Chromium via <Rendered>.
+import { useState } from "react";
+import { Rocket, RotateCcw, ScrollText } from "lucide-react";
+import { Rendered, Row } from "../src/index.ts";
+import { Badge } from "./ui/badge.tsx";
+import { Button } from "./ui/button.tsx";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card.tsx";
+import { Progress } from "./ui/progress.tsx";
+
+const STAGES = ["Build", "Test", "Canary 5%", "Canary 50%", "Production"];
+
+export function ShadcnReleaseApp() {
+  const [stage, setStage] = useState(2);
+  const [rolledBack, setRolledBack] = useState(false);
+  const done = stage >= STAGES.length;
+  return (
+    <>
+      <Rendered alt={`Release v2.4.0: ${rolledBack ? "rolled back" : done ? "live" : `at ${STAGES[stage]}`}`}>
+        <Card className="w-[560px]">
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-lg">Release v2.4.0</CardTitle>
+              <Badge variant={rolledBack ? "destructive" : done ? "default" : "secondary"}>
+                {rolledBack ? "rolled back" : done ? "live" : "rolling out"}
+              </Badge>
+            </div>
+            <CardDescription>api-gateway · 14 commits · by @nick</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <Progress value={rolledBack ? 0 : (Math.min(stage, STAGES.length) / STAGES.length) * 100} />
+            <div className="grid grid-cols-5 gap-2 text-center text-xs">
+              {STAGES.map((s, i) => (
+                <div
+                  key={s}
+                  className={i < stage && !rolledBack ? "text-foreground font-medium" : "text-muted-foreground"}
+                >
+                  <div
+                    className={`mx-auto mb-1 size-2.5 rounded-full ${i < stage && !rolledBack ? "bg-emerald-500" : i === stage && !rolledBack ? "bg-amber-400" : "bg-muted"}`}
+                  />
+                  {s}
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      </Rendered>
+      <Row>
+        {!done && !rolledBack && (
+          <Rendered alt={`Promote to ${STAGES[stage]}`} onClick={() => setStage((s) => s + 1)}>
+            <Button>
+              <Rocket className="size-4" />
+              Promote to {STAGES[stage]}
+            </Button>
+          </Rendered>
+        )}
+        <Rendered alt="Roll back" onClick={() => setRolledBack(true)}>
+          <Button variant="outline">
+            <RotateCcw className="size-4" />
+            Roll back
+          </Button>
+        </Rendered>
+        <Rendered alt="View logs" onClick={() => {}}>
+          <Button variant="ghost">
+            <ScrollText className="size-4" />
+            Logs
+          </Button>
+        </Rendered>
+      </Row>
+    </>
+  );
+}
+```
+
+</details>
+
+### shadcn: analytics dashboard
+
+Tailwind stat tiles and a gradient bar chart. The range buttons are shadcn buttons too. Try it: `/gh-ui shadcn-analytics`
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/examples/shadcn-analytics-dark.png">
+  <img alt="shadcn: analytics dashboard example rendered in a GitHub comment" src="docs/examples/shadcn-analytics-light.png" width="640">
+</picture>
+
+<details><summary>Code: <a href="examples/shadcnAnalytics.tsx"><code>examples/shadcnAnalytics.tsx</code></a></summary>
+
+```tsx
+// A Tailwind dashboard: stat tiles and a bar chart, all just divs, rendered to a picture by headless Chromium.
+import { useState } from "react";
+import { ArrowDownRight, ArrowUpRight } from "lucide-react";
+import { Rendered, Row } from "../src/index.ts";
+import { Button } from "./ui/button.tsx";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card.tsx";
+
+const RANGES = {
+  "7d": { visitors: "12.4k", change: 8.2, signups: "318", conv: "2.6%", bars: [42, 55, 48, 70, 66, 81, 90] },
+  "30d": {
+    visitors: "48.9k",
+    change: -3.1,
+    signups: "1,204",
+    conv: "2.5%",
+    bars: [60, 52, 58, 64, 49, 72, 68, 75, 70, 62, 80, 77],
+  },
+  "90d": {
+    visitors: "151k",
+    change: 21.7,
+    signups: "3,870",
+    conv: "2.6%",
+    bars: [30, 38, 35, 44, 52, 50, 61, 66, 72, 70, 84, 95],
+  },
+};
+type Range = keyof typeof RANGES;
+
+function Stat({ label, value, change }: { label: string; value: string; change?: number }) {
+  return (
+    <Card className="gap-1 py-4">
+      <CardHeader className="px-4">
+        <CardDescription>{label}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex items-end justify-between px-4">
+        <span className="text-2xl font-semibold tabular-nums">{value}</span>
+        {change !== undefined && (
+          <span
+            className={`flex items-center text-xs font-medium ${change >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}
+          >
+            {change >= 0 ? <ArrowUpRight className="size-3.5" /> : <ArrowDownRight className="size-3.5" />}
+            {Math.abs(change)}%
+          </span>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+export function ShadcnAnalyticsApp() {
+  const [range, setRange] = useState<Range>("7d");
+  const d = RANGES[range];
+  return (
+    <>
+      <Row>
+        {(Object.keys(RANGES) as Range[]).map((r) => (
+          <Rendered key={r} alt={r === range ? `${r} (selected)` : r} onClick={() => setRange(r)}>
+            <Button size="sm" variant={r === range ? "default" : "outline"}>
+              Last {r}
+            </Button>
+          </Rendered>
+        ))}
+      </Row>
+      <Rendered alt={`Visitors ${d.visitors}, signups ${d.signups}, conversion ${d.conv} over ${range}`}>
+        <div className="flex w-[600px] flex-col gap-3">
+          <div className="grid grid-cols-3 gap-3">
+            <Stat label="Visitors" value={d.visitors} change={d.change} />
+            <Stat label="Signups" value={d.signups} />
+            <Stat label="Conversion" value={d.conv} />
+          </div>
+          <Card className="py-4">
+            <CardHeader className="px-4">
+              <CardTitle className="text-sm">Daily visitors · last {range}</CardTitle>
+            </CardHeader>
+            <CardContent className="flex h-32 items-end gap-1.5 px-4">
+              {d.bars.map((h, i) => (
+                <div
+                  key={i}
+                  className="flex-1 rounded-t-sm bg-gradient-to-t from-violet-600 to-fuchsia-400"
+                  style={{ height: `${h}%` }}
+                />
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+      </Rendered>
+    </>
+  );
+}
+```
+
+</details>
+
+### shadcn: music player
+
+Gradients, shadows and icon buttons: anything a browser can draw. Try it: `/gh-ui shadcn-player`
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/examples/shadcn-player-dark.png">
+  <img alt="shadcn: music player example rendered in a GitHub comment" src="docs/examples/shadcn-player-light.png" width="640">
+</picture>
+
+<details><summary>Code: <a href="examples/shadcnPlayer.tsx"><code>examples/shadcnPlayer.tsx</code></a></summary>
+
+```tsx
+// A "now playing" card: gradients, icons and rounded art that plain markdown could never do.
+import { useState } from "react";
+import { Pause, Play, SkipBack, SkipForward, Heart } from "lucide-react";
+import { Rendered, Row } from "../src/index.ts";
+import { Button } from "./ui/button.tsx";
+import { Card } from "./ui/card.tsx";
+import { Progress } from "./ui/progress.tsx";
+
+const QUEUE = [
+  { title: "Merge Conflict", artist: "The Rebasers", art: "from-orange-400 via-pink-500 to-violet-600", at: 38 },
+  { title: "Green Checks", artist: "CI/CD", art: "from-emerald-400 via-teal-500 to-cyan-600", at: 12 },
+  { title: "Works On My Machine", artist: "Localhost", art: "from-sky-400 via-indigo-500 to-purple-600", at: 71 },
+];
+
+export function ShadcnPlayerApp() {
+  const [i, setI] = useState(0);
+  const [playing, setPlaying] = useState(true);
+  const [liked, setLiked] = useState<Record<number, boolean>>({});
+  const track = QUEUE[i];
+  const icon = (alt: string, onClick: () => void, node: React.ReactNode, variant: "ghost" | "default" = "ghost") => (
+    <Rendered alt={alt} onClick={onClick}>
+      <Button size="icon" variant={variant} className={variant === "default" ? "rounded-full size-10" : "rounded-full"}>
+        {node}
+      </Button>
+    </Rendered>
+  );
+  return (
+    <>
+      <Rendered alt={`${playing ? "Playing" : "Paused"}: ${track.title} by ${track.artist}`}>
+        <Card className="w-[420px] flex-row items-center gap-4 p-4">
+          <div className={`size-20 shrink-0 rounded-lg bg-gradient-to-br ${track.art} shadow-md`} />
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <div>
+              <div className="truncate font-semibold">{track.title}</div>
+              <div className="text-muted-foreground text-sm">{track.artist}</div>
+            </div>
+            <Progress value={track.at} className="h-1.5" />
+            <div className="text-muted-foreground flex justify-between text-xs tabular-nums">
+              <span>{playing ? "▶ playing" : "❚❚ paused"}</span>
+              <span>
+                {i + 1} / {QUEUE.length}
+              </span>
+            </div>
+          </div>
+        </Card>
+      </Rendered>
+      <Row>
+        {icon("Previous", () => setI((n) => (n + QUEUE.length - 1) % QUEUE.length), <SkipBack className="size-4" />)}
+        {icon(
+          playing ? "Pause" : "Play",
+          () => setPlaying((p) => !p),
+          playing ? <Pause className="size-4" /> : <Play className="size-4" />,
+          "default",
+        )}
+        {icon("Next", () => setI((n) => (n + 1) % QUEUE.length), <SkipForward className="size-4" />)}
+        {icon(
+          liked[i] ? "Unlike" : "Like",
+          () => setLiked((l) => ({ ...l, [i]: !l[i] })),
+          <Heart className={`size-4 ${liked[i] ? "fill-red-500 text-red-500" : ""}`} />,
+        )}
+      </Row>
+    </>
+  );
+}
+```
+
+</details>
+
 <!-- gallery:end -->
 
 ## Components
@@ -623,6 +893,53 @@ export function TabsApp() {
 | `Row` | A line of buttons. Consecutive `Row`s stack tightly, so they can form a grid or a vertical list. |
 | `Text`, `Heading`, `Markdown` | Plain markdown, so bold, tables, code blocks and emoji all work. |
 | `Details` | A collapsible `<details>` section. |
+| `Rendered` | Any React (shadcn/ui, Tailwind, your design system) drawn into a light + dark picture. Add `onClick` and it's a button. Needs `renderedImages` on the server. |
+
+## Bring your own UI library (shadcn, Tailwind, …)
+
+GitHub strips CSS from comments, so `<Rendered>` draws your components in a headless Chromium on the server and puts the screenshot in the comment, once for light mode and once for dark mode.
+
+```tsx
+import { useState } from "react";
+import { Rendered, Row } from "github-ui";
+import { Button } from "@/components/ui/button"; // your shadcn components, unchanged
+import { Card, CardHeader, CardTitle } from "@/components/ui/card";
+
+export function DeployApp() {
+  const [deploys, setDeploys] = useState(0);
+  return (
+    <>
+      <Rendered alt={`${deploys} deploys`}>
+        <Card><CardHeader><CardTitle>{deploys} deploys</CardTitle></CardHeader></Card>
+      </Rendered>
+      <Row>
+        <Rendered alt="Deploy" onClick={() => setDeploys((d) => d + 1)}>
+          <Button>Deploy</Button>
+        </Rendered>
+      </Row>
+    </>
+  );
+}
+```
+
+On the server, point it at your Tailwind stylesheet and a Chromium binary:
+
+```ts
+createGithubUiServer({
+  // …
+  renderedImages: createRenderedImages({
+    chromiumPath: "/usr/bin/chromium",
+    stylesheet: "src/app.css", // `@import "tailwindcss"` + your theme; dark mode = the `dark` class
+    cacheDir: ".gh-ui-cache",
+  }),
+});
+```
+
+- **Each clickable thing is its own picture.** A card with three buttons is a picture of the card plus three button pictures, laid out with `Row`.
+- **Only clicks work.** No hover states, text inputs, dropdowns or animation (pick from buttons instead, like the wizard example).
+- **Text inside pictures** can't be selected or searched, and screen readers read the `alt` text, so make `alt` describe the state.
+- **Speed:** a picture that has changed takes about 150–250ms to draw once the browser is warm (the first one after start-up takes about 1s). Identical pictures come from the cache. That's on top of the ~1.5s every click already takes.
+- **Hosting:** the server needs Chromium (around 300MB), so a normal server or container rather than a serverless function.
 
 ## Try it locally (no GitHub App needed)
 
@@ -631,7 +948,7 @@ npm install
 npm run preview   # http://localhost:3100/preview
 ```
 
-This runs every example against a fake GitHub and the real server, renders each comment with GitHub's markdown API (so the sanitising is real) and makes the clicks work. Set `GITHUB_TOKEN` to lift the markdown API's limit of 60 requests an hour.
+Set `CHROMIUM_PATH` (e.g. `/usr/bin/chromium`) for the shadcn examples. This runs every example against a fake GitHub and the real server, renders each comment with GitHub's markdown API (so the sanitising is real) and makes the clicks work. Set `GITHUB_TOKEN` to lift the markdown API's limit of 60 requests an hour.
 
 ## Run it on GitHub
 
@@ -642,7 +959,7 @@ This runs every example against a fake GitHub and the real server, renders each 
    - Download a private key and install the app on a repo.
 2. **Start the server:**
    ```sh
-   GITHUB_APP_ID=… GITHUB_APP_PRIVATE_KEY_PATH=./key.pem GITHUB_WEBHOOK_SECRET=… PUBLIC_URL=https://<host> npm run dev
+   GITHUB_APP_ID=… GITHUB_APP_PRIVATE_KEY_PATH=./key.pem GITHUB_WEBHOOK_SECRET=… PUBLIC_URL=https://<host> CHROMIUM_PATH=/usr/bin/chromium npm run dev
    ```
    `PUBLIC_URL` must be reachable from the internet. GitHub's image proxy fetches the buttons from it, and clicks go to it. For a quick test, a Cloudflare quick tunnel works: `cloudflared tunnel --url http://localhost:3000`.
 3. **Mount a UI**, in one of two ways:

@@ -39,6 +39,21 @@ const GALLERY: Record<string, { title: string; file: string; blurb: string }> = 
   },
   quiz: { title: "Quiz", file: "quiz.tsx", blurb: "Buttons that change colour to show right and wrong answers." },
   tabs: { title: "Tabs", file: "tabs.tsx", blurb: "Switch between views of a service: prose, tables and code blocks." },
+  "shadcn-release": {
+    title: "shadcn: release rollout",
+    file: "shadcnRelease.tsx",
+    blurb: "Real shadcn/ui `Card`, `Badge`, `Progress` and `Button`, with lucide icons, drawn by `<Rendered>`.",
+  },
+  "shadcn-analytics": {
+    title: "shadcn: analytics dashboard",
+    file: "shadcnAnalytics.tsx",
+    blurb: "Tailwind stat tiles and a gradient bar chart. The range buttons are shadcn buttons too.",
+  },
+  "shadcn-player": {
+    title: "shadcn: music player",
+    file: "shadcnPlayer.tsx",
+    blurb: "Gradients, shadows and icon buttons: anything a browser can draw.",
+  },
 };
 
 // The top of the README shows this example's screenshot next to its complete source, so the two always match.

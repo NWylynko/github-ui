@@ -154,7 +154,23 @@ const escapeAttr = (s: string) =>
 export const linkButtonAnchorId = (uiId: string, elementId: string) => `gh-ui-${uiId}-${elementId}`.toLowerCase();
 export const linkButtonFragment = (uiId: string, elementId: string) =>
   `user-content-${linkButtonAnchorId(uiId, elementId)}`;
-/** Single line on purpose: a blank line inside would end the inline HTML and break the markdown. */
-export function linkButtonHtml(anchorId: string, href: string, alt: string, lightSrc: string, darkSrc: string) {
-  return `<a id="${escapeAttr(anchorId)}" href="${escapeAttr(href)}"><picture><source media="(prefers-color-scheme: dark)" srcset="${escapeAttr(darkSrc)}"><img alt="${escapeAttr(alt)}" src="${escapeAttr(lightSrc)}"></picture></a>`;
+/** A themed <picture>. Single line on purpose: a blank line inside would end the inline HTML and break the markdown. */
+export function themedPictureHtml(
+  alt: string,
+  lightSrc: string,
+  darkSrc: string,
+  size?: { width: number; height: number },
+) {
+  const dims = size ? ` width="${size.width}" height="${size.height}"` : "";
+  return `<picture><source media="(prefers-color-scheme: dark)" srcset="${escapeAttr(darkSrc)}"><img alt="${escapeAttr(alt)}" src="${escapeAttr(lightSrc)}"${dims}></picture>`;
+}
+export function linkButtonHtml(
+  anchorId: string,
+  href: string,
+  alt: string,
+  lightSrc: string,
+  darkSrc: string,
+  size?: { width: number; height: number },
+) {
+  return `<a id="${escapeAttr(anchorId)}" href="${escapeAttr(href)}">${themedPictureHtml(alt, lightSrc, darkSrc, size)}</a>`;
 }

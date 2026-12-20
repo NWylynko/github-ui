@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useId, type ReactElement, type ReactNode } from "react";
 import type { ButtonVariant } from "./linkButtons.ts";
 declare module "react" {
   namespace JSX {
@@ -7,6 +7,7 @@ declare module "react" {
       "gh-button": any;
       "gh-details": any;
       "gh-row": any;
+      "gh-rendered": any;
     }
   }
 }
@@ -75,4 +76,19 @@ export function Details({ summary, children }: { summary: string; children?: Rea
 /** A line of buttons. Consecutive Rows stack with no paragraph gap, so they can form a grid. */
 export function Row({ children }: { children?: ReactNode }) {
   return <gh-row>{children}</gh-row>;
+}
+/**
+ * Any React, e.g. shadcn/ui or Tailwind, rendered by headless Chromium into a picture (light + dark). Give it
+ * `onClick` and the picture is a button. Needs `renderedImages` on the server.
+ */
+export function Rendered({
+  children,
+  alt,
+  onClick,
+}: {
+  children: ReactElement;
+  alt: string;
+  onClick?: () => void | Promise<void>;
+}) {
+  return <gh-rendered id={useElementId()} alt={alt} element={children} onClick={onClick} />;
 }

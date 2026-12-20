@@ -1,6 +1,6 @@
 import http from "node:http";
 import { readFileSync } from "node:fs";
-import { createGithubUiServer } from "../src/index.ts";
+import { createGithubUiServer, createRenderedImages } from "../src/index.ts";
 import { exampleApps } from "./index.ts";
 
 const env = (k: string) =>
@@ -14,6 +14,12 @@ const ui = createGithubUiServer({
   webhookSecret: env("GITHUB_WEBHOOK_SECRET"),
   publicUrl: env("PUBLIC_URL"),
   apps: exampleApps,
+  // <Rendered> pictures (the shadcn examples): your Tailwind stylesheet, a Chromium binary and a cache folder.
+  renderedImages: createRenderedImages({
+    chromiumPath: env("CHROMIUM_PATH"),
+    stylesheet: "examples/ui/theme.css",
+    cacheDir: ".gh-ui-cache",
+  }),
 });
 const port = Number(process.env.PORT ?? 3000);
 http

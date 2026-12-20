@@ -1,7 +1,7 @@
 // React reconciler that renders to GitHub-flavored markdown instead of DOM (like Ink does for terminals).
 import Reconciler from "react-reconciler";
 import { DefaultEventPriority, LegacyRoot } from "react-reconciler/constants.js";
-import { createContext, type ReactNode } from "react";
+import { createContext, type ReactElement, type ReactNode } from "react";
 
 type MdNode = { type: string; props: any; children: MdNode[] } | { type: "#text"; text: string };
 type MdContainer = { children: MdNode[]; onCommit: () => void };
@@ -105,27 +105,40 @@ export type ButtonElementProps = {
   onChange?: (checked: boolean) => void | Promise<void>;
 };
 export type RenderButtonMarkdown = (props: ButtonElementProps) => string;
+/** Props of a <gh-rendered> host element (the Rendered component): a React element to turn into a picture. */
+export type RenderedElementProps = {
+  id: string;
+  alt: string;
+  element: ReactElement;
+  onClick?: () => void | Promise<void>;
+};
+export type RenderRenderedMarkdown = (props: RenderedElementProps) => string;
+type Serializers = { renderButton: RenderButtonMarkdown; renderRendered: RenderRenderedMarkdown };
+// Buttons and rendered pictures are inline: consecutive ones share a line.
+const isInline = (n: MdNode) => n.type === "gh-button" || n.type === "gh-rendered";
 
 const textOf = (nodes: MdNode[]): string =>
   nodes.map((n) => (n.type === "#text" ? (n as any).text : textOf((n as any).children))).join("");
-function serializeMdNode(n: MdNode, renderButton: RenderButtonMarkdown): string {
+function serializeMdNode(n: MdNode, ser: Serializers): string {
   if (n.type === "#text") return (n as any).text;
   const { props, children } = n as any;
   switch (n.type) {
     case "gh-md":
-      return children.map((c: MdNode) => serializeMdNode(c, renderButton)).join("");
+      return children.map((c: MdNode) => serializeMdNode(c, ser)).join("");
     case "gh-button":
-      return renderButton({ ...props, label: textOf(children) });
+      return ser.renderButton({ ...props, label: textOf(children) });
+    case "gh-rendered":
+      return ser.renderRendered(props);
     case "gh-row":
-      return serializeBlocks(children, renderButton);
+      return serializeBlocks(children, ser);
     case "gh-details":
-      return `<details><summary>${props.summary}</summary>\n\n${serializeBlocks(children, renderButton)}\n\n</details>`;
+      return `<details><summary>${props.summary}</summary>\n\n${serializeBlocks(children, ser)}\n\n</details>`;
     default:
       throw new Error(`gh-ui: unknown host element <${n.type}>`);
   }
 }
 // Text runs concatenate, consecutive buttons share a line, consecutive Rows stack tightly, everything else is a paragraph.
-function serializeBlocks(nodes: MdNode[], renderButton: RenderButtonMarkdown): string {
+function serializeBlocks(nodes: MdNode[], ser: Serializers): string {
   let out = "";
   let prev: MdNode | undefined;
   for (const n of nodes) {
@@ -133,12 +146,12 @@ function serializeBlocks(nodes: MdNode[], renderButton: RenderButtonMarkdown): s
       out +=
         prev.type === "#text" && n.type === "#text"
           ? ""
-          : prev.type === "gh-button" && n.type === "gh-button"
+          : isInline(prev) && isInline(n)
             ? " "
             : prev.type === "gh-row" && n.type === "gh-row"
               ? "\\\n" // markdown hard line break: consecutive Rows stack tightly, like a grid
               : "\n\n";
-    out += serializeMdNode(n, renderButton);
+    out += serializeMdNode(n, ser);
     prev = n;
   }
   return out;
@@ -149,7 +162,28 @@ function collectButtons(nodes: MdNode[], into = new Map<string, ButtonElementPro
     if (n.type !== "#text") {
       if (n.type === "gh-button")
         into.set((n as any).props.id, { ...(n as any).props, label: textOf((n as any).children) });
+      // A <Rendered onClick> picture clicks exactly like a Button.
+      const p = (n as any).props;
+      if (n.type === "gh-rendered" && p.onClick)
+        into.set(p.id, {
+          id: p.id,
+          label: p.alt,
+          kind: "button",
+          variant: "default",
+          checked: false,
+          minWidth: 0,
+          onClick: p.onClick,
+        });
       collectButtons((n as any).children, into);
+    }
+  return into;
+}
+
+function collectRendered(nodes: MdNode[], into: RenderedElementProps[] = []) {
+  for (const n of nodes)
+    if (n.type !== "#text") {
+      if (n.type === "gh-rendered") into.push((n as any).props);
+      collectRendered((n as any).children, into);
     }
   return into;
 }
@@ -158,12 +192,11 @@ export type MarkdownRoot = {
   render(el: ReactNode): void;
   markdown(): string;
   buttons(): Map<string, ButtonElementProps>;
+  /** Every <Rendered> picture currently in the tree (their images must be prepared before markdown()). */
+  rendered(): RenderedElementProps[];
   act<T>(fn: () => T | Promise<T>): Promise<void>;
 };
-export function createMarkdownRoot(opts: {
-  onError: (e: unknown) => void;
-  renderButton: RenderButtonMarkdown;
-}): MarkdownRoot {
+export function createMarkdownRoot(opts: { onError: (e: unknown) => void } & Serializers): MarkdownRoot {
   const container: MdContainer = { children: [], onCommit: noop };
   const errs = (e: unknown) => opts.onError(e);
   const root = markdownReconciler.createContainer(
@@ -184,8 +217,9 @@ export function createMarkdownRoot(opts: {
       markdownReconciler.updateContainerSync(el, root, null, null);
       markdownReconciler.flushSyncWork();
     },
-    markdown: () => serializeBlocks(container.children, opts.renderButton),
+    markdown: () => serializeBlocks(container.children, opts),
     buttons: () => collectButtons(container.children),
+    rendered: () => collectRendered(container.children),
     // Run event handlers and flush every resulting state update before we read the markdown back.
     async act(fn) {
       await markdownReconciler.flushSyncFromReconciler(fn as any);

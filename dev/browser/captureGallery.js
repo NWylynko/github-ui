@@ -20,13 +20,17 @@ async (mcpPage) => {
     incident: ["Acknowledge", "Move to 🟠 Identified"],
     quiz: ["410"],
     tabs: ["Metrics"],
+    "shadcn-release": ["Promote to Canary 5%"],
+    "shadcn-analytics": ["30d"],
+    "shadcn-player": ["Like"],
   };
+  const ONLY = null; // e.g. ["shadcn-player"] to recapture just some examples
   const done = [];
-  for (const [name, clicks] of Object.entries(CLICKS)) {
+  for (const [name, clicks] of Object.entries(CLICKS).filter(([n]) => !ONLY || ONLY.includes(n))) {
     await page.goto(`${BASE}/${name}`);
     for (const click of clicks) {
       const links = page.locator('.gh-comment a[href*="/gh-ui/click"]');
-      const target = typeof click === "string" ? links.filter({ has: page.locator(`img[alt="${click}"]`) }) : links.nth(click.cell); // tic-tac-toe cells are the first 9 links
+      const target = typeof click === "string" ? page.locator(`.gh-comment a[href*="/gh-ui/click"]:has(img[alt="${click}"])`) : links.nth(click.cell); // tic-tac-toe cells are the first 9 links
       const prev = page.url();
       await Promise.all([page.waitForURL((u) => u.toString() !== prev, { timeout: 15000 }), target.first().click()]);
     }

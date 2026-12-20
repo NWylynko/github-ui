@@ -5,7 +5,31 @@ import crypto from "node:crypto";
 import { startFakeGithub, makePrivateKey } from "../dev/fakeGithub.ts";
 import { createGithubUiServer } from "../src/index.ts";
 import { CounterApp } from "../examples/counter.tsx";
-import { Button, Row } from "../src/index.ts";
+import { Button, Row, Rendered, createRenderedImages } from "../src/index.ts";
+import { useState } from "react";
+import os from "node:os";
+import path from "node:path";
+import { mkdtempSync } from "node:fs";
+import { Button as ShadButton } from "../examples/ui/button.tsx";
+import { Card, CardContent, CardTitle } from "../examples/ui/card.tsx";
+
+// Real shadcn components, rendered to pictures by a real headless Chromium.
+function ShadcnApp() {
+  const [deploys, setDeploys] = useState(0);
+  return (
+    <>
+      <Rendered alt={`Deploys: ${deploys}`}>
+        <Card className="w-64 p-4">
+          <CardTitle>Deploys</CardTitle>
+          <CardContent className="px-0 text-3xl font-bold">{deploys}</CardContent>
+        </Card>
+      </Rendered>
+      <Rendered alt="Deploy" onClick={() => setDeploys((d) => d + 1)}>
+        <ShadButton>Deploy</ShadButton>
+      </Rendered>
+    </>
+  );
+}
 
 function GridApp() {
   return (
@@ -41,10 +65,16 @@ const ui = createGithubUiServer({
   webhookSecret: secret,
   baseUrl: gh.baseUrl,
   publicUrl,
-  apps: { counter: CounterApp, grid: GridApp },
+  apps: { counter: CounterApp, grid: GridApp, shadcn: ShadcnApp },
+  renderedImages: createRenderedImages({
+    chromiumPath: process.env.CHROMIUM_PATH ?? "/usr/bin/chromium",
+    stylesheet: "examples/ui/theme.css",
+    cacheDir: mkdtempSync(path.join(os.tmpdir(), "gh-ui-rendered-")),
+  }),
 });
 server.on("request", ui.handleRequest);
 after(async () => {
+  await ui.renderedImages?.close();
   server.close();
   await gh.close();
 });
@@ -205,4 +235,22 @@ test("Rows stack tightly (hard line breaks) and minWidth gives equal-width cells
     ),
   );
   assert.deepEqual(new Set(widths).size, 1, `cell widths differ: ${widths}`);
+});
+
+test("Rendered turns any React (here shadcn + Tailwind) into themed pictures, clickable with onClick", async () => {
+  await sendWebhook("issue_comment", { action: "created", sender: human, comment: { id: 3, body: "/gh-ui shadcn" } });
+  const c = [...gh.comments.values()].at(-1)!;
+  const card = c.body.match(/<img alt="Deploys: 0" src="([^"]+)" width="(\d+)" height="(\d+)">/);
+  assert.ok(card, `no rendered card image in:\n${c.body}`);
+  assert.ok(Number(card[2]) > 200, "card keeps its CSS width");
+  const png = await fetch(card[1]);
+  assert.equal(png.status, 200);
+  assert.equal(png.headers.get("content-type"), "image/png");
+  assert.deepEqual([...new Uint8Array(await png.arrayBuffer()).slice(1, 4)], [80, 78, 71], "PNG signature");
+  const dark = c.body.match(/srcset="([^"]+-dark\.png)"/)![1];
+  assert.equal((await fetch(dark)).status, 200);
+  const deploy = findButton(c.body, "Deploy");
+  assert.match(deploy.light, /\/gh-ui\/rendered\/[0-9a-f]+-light\.png$/);
+  await click(deploy.href);
+  assert.match(gh.comments.get(c.id)!.body, /alt="Deploys: 1"/);
 });

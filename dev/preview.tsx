@@ -7,7 +7,7 @@
 import http from "node:http";
 import crypto from "node:crypto";
 import { startFakeGithub, makePrivateKey } from "./fakeGithub.ts";
-import { createGithubUiServer } from "../src/index.ts";
+import { createGithubUiServer, createRenderedImages } from "../src/index.ts";
 import { exampleApps } from "../examples/index.ts";
 
 const port = Number(process.env.PORT ?? 3100);
@@ -24,6 +24,15 @@ const ui = createGithubUiServer({
   baseUrl: gh.baseUrl,
   publicUrl,
   apps: exampleApps,
+  renderedImages: createRenderedImages({
+    chromiumPath:
+      process.env.CHROMIUM_PATH ??
+      (() => {
+        throw new Error("set CHROMIUM_PATH (e.g. /usr/bin/chromium) — the shadcn examples render through Chromium");
+      })(),
+    stylesheet: "examples/ui/theme.css",
+    cacheDir: ".gh-ui-cache",
+  }),
 });
 
 const renderedMarkdown = new Map<string, string>();

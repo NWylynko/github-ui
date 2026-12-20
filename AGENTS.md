@@ -11,6 +11,8 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 - `src/markdownRenderer.ts`: custom react-reconciler that renders host elements (`gh-md`, `gh-button`, `gh-details`) to GFM. `gh-button` is serialised through a `renderButton` callback, so the renderer doesn't know about URLs. `act()` flushes state updates after handlers run.
 - `src/components.tsx`: public components. Element ids come from `useId()`, sanitised.
 - `src/linkButtons.ts`: SVG drawing (estimated text width, Primer-ish palette), content-addressed image URLs, HMAC-signed click URLs (`u` ui id, `e` element, `v` value, `s` sig), and the link HTML. The link HTML must stay on one line.
+- `src/renderedImages.ts`: `<Rendered>` pictures. Compiles Tailwind v4 in Node (`compile()` + `build(classes)`), then renders `renderToStaticMarkup` HTML in one long-lived Chromium context with a pool of 3 reused tabs, screenshotting light and then dark (toggling the `dark` class). Transitions are forced off: shadcn's `transition-all` otherwise gets captured partway between light and dark. Images are content-addressed (`RENDER_VERSION` + stylesheet + HTML) and cached in `cacheDir`; bump `RENDER_VERSION` when drawing changes. Served at `/gh-ui/rendered/<hash>-<theme>.png`.
+- `examples/ui/`: shadcn-style components (cva, no Radix) and `theme.css`, used by the `shadcn-*` examples.
 - `src/githubUiServer.ts`: `/gh-ui <app>` webhook mounts a UI under a random `uiId`. `handleRequest` routes `/gh-ui/button.svg`, `/gh-ui/click` (serialised per UI, then a 302 to the comment's `html_url`), and webhooks.
 - `dev/browser/measureClickJump.js`: run with the browser MCP `browser_run_code_unsafe` (`filename`) while an issue is open. It logs every frame's scroll and button position after a click. Prettier-ignored, because the tool rejects a trailing `;`.
 - `dev/expireUiComment.ts` (`npm run expire-comment -- <appId> <key> <owner/repo> <commentId>`): marks a comment UI orphaned by a restart as expired.
@@ -25,7 +27,7 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 
 - `npm test`: about 5s, because octokit's throttle spaces writes 1s apart, the same as in prod
 - `npm run typecheck`
-- `npm run preview`: http://localhost:3100/preview (no watch, so restart it after changes)
+- `npm run preview`: http://localhost:3100/preview (no watch, so restart it after changes). Needs `CHROMIUM_PATH=/usr/bin/chromium`. Stop it with `pkill -f "^node --import tsx dev/preview.tsx"`: an unanchored pattern also matches the shell running the command.
 - `npm run dev`: needs the env vars listed in README
 - `npm run check-app -- <appId> <keyPath>`: verifies the app id and key match, then prints the webhook URL, permissions and which repos the app is installed on
 - Local secrets live outside the repo in `~/github-ui-secrets/` (`webhook-secret`, `private-key.pem`). The dev app is `jsx-github-ui`, id 6307564
