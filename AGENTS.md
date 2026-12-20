@@ -35,6 +35,7 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 
 ## Public URL (dev)
 
+- `dev/startLiveServer.sh` (`PUBLIC_URL=<tunnel> dev/startLiveServer.sh`): runs the example server against the real app with the secrets from `~/github-ui-secrets` and the Docker Postgres.
 - Use a Cloudflare quick tunnel: `~/.local/bin/cloudflared tunnel --no-autoupdate --url http://localhost:3000`. It's installed under ~ so it survives restarts. The URL changes every time the tunnel restarts, so update `PUBLIC_URL` and the GitHub App's webhook URL when it does.
 - This machine's DNS lags behind on new `*.trycloudflare.com` names. Test with `curl --resolve <host>:443:<ip>`, using the IP from `cloudflare-dns.com/dns-query`.
 
@@ -44,7 +45,7 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 - The host config is typed `any` on purpose: the reconciler's typings change with every React release
 - Durability: `src/uiStore.ts` (Postgres, or memory for the preview) holds every UI (app, placement, last markdown, `useSavedState` values in `src/savedState.ts`) and every rendered picture. A click for a UI that isn't in memory restores it (`restoreUi`). If the restored markdown differs from the stored markdown, the click is NOT run: the UI is rewritten and a warning is logged.
 - Clickable element ids come from the React tree position (`treePositionId` in `src/markdownRenderer.ts`), not `useId`: on the client, `useId` is a global counter, so its ids change after a restart.
-- Killing dev processes: chaining `pkill` with a restart in one command has left the old process running more than once. Stop it, check it's gone, then start the new one in a separate command.
+- Stopping dev processes: `pkill -f` here can exit 0 without stopping the process. Use `kill $(pgrep -f "^node --import tsx examples/server.tsx")` (anchored, so it can't match your own shell), check it's gone, then start the new one in a separate command.
 - The api.github.com/markdown preview is unauthenticated, so it's limited to 60 requests/hour
 
 ## Verified on real GitHub (2026-12-20, NWylynko/github-ui issue #1, logged-out browser)
