@@ -2,6 +2,7 @@
 // README gallery.
 import type { GithubUiComponent } from "../src/index.ts";
 import { CounterApp } from "./counter.tsx";
+import { DeploymentTableApp } from "./deploymentTable.tsx";
 import { PollApp } from "./poll.tsx";
 import { DeployDashboardApp } from "./deployDashboard.tsx";
 import { ReleaseChecklistApp } from "./releaseChecklist.tsx";
@@ -19,6 +20,10 @@ import { ShadcnPlayerApp } from "./shadcnPlayer.tsx";
 
 export const exampleComponents: Record<string, GithubUiComponent> = {
   Counter: CounterApp,
+  DeploymentTable: {
+    component: DeploymentTableApp,
+    props: { service: "string", env: "string", limit: "number" },
+  },
   // Anyone can add a poll; everything else needs write access to the repo (the default).
   Poll: { component: PollApp, allow: "anyone" },
   DeployDashboard: DeployDashboardApp,
@@ -35,4 +40,9 @@ export const exampleComponents: Record<string, GithubUiComponent> = {
   ReleaseRollout: ShadcnReleaseApp,
   AnalyticsDashboard: ShadcnAnalyticsApp,
   MusicPlayer: ShadcnPlayerApp,
+};
+
+/** What someone writes to use an example, where it's more than just `<Name />` (used by the preview and README). */
+export const examplePosts: Record<string, string> = {
+  DeploymentTable: 'Shipping v1.9.0 today. Current state:\n\n<DeploymentTable service="api-gateway" />',
 };

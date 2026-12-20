@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { startFakeGithub, makePrivateKey } from "../dev/fakeGithub.ts";
 import { createGithubUiServer } from "../src/index.ts";
 import { CounterApp } from "../examples/counter.tsx";
+import { exampleComponents } from "../examples/index.ts";
 import {
   Button,
   Row,
@@ -105,6 +106,7 @@ function startUiServer() {
       TabsWithCounter: TabsWithCounterApp,
       Greeting: { component: GreetingApp, props: { name: "string", times: "number" } },
       PublicPoll: { component: CounterApp, allow: "anyone" },
+      DeploymentTable: exampleComponents.DeploymentTable,
     },
     store,
     renderedImages: createRenderedImages({
@@ -415,4 +417,27 @@ test("if a restored UI doesn't match what's on GitHub, the click refreshes it in
 test("a click for a UI the database has never seen gets a 410", async () => {
   const res = await click(buttonClickUrl(publicUrl, secret, "neverMounted1", "x", ""));
   assert.equal(res.status, 410);
+});
+
+test("the DeploymentTable example: props from the tag, promote and roll back", async () => {
+  const c = await postComment('Shipping today.\n\n<DeploymentTable service="checkout" env="production" limit={2} />');
+  const rows = () =>
+    regionContent(c.body())
+      .split("\n")
+      .filter((l) => l.startsWith("| `"));
+  assert.match(c.body(), /### 🚀 checkout deployments · production/);
+  assert.deepEqual(rows().length, 2, "limit={2}");
+  assert.ok(
+    rows().every((r) => r.includes("production")),
+    "env filter",
+  );
+  await click(findButton(c.body(), "Promote v1.9.0 → production").href);
+  assert.match(rows()[0], /`v1.9.0` \| production \| 🟢 live \| just now/);
+  await click(findButton(c.body(), "Roll back production to v1.8.2").href);
+  assert.match(rows()[0], /`v1.8.2` \| production \| 🟢 live/);
+  assert.match(rows()[1], /`v1.9.0` \| production \| 🔴 rolled back/);
+  const typo = await postComment('<DeploymentTable env="prod" />');
+  assert.match(typo.body(), /`env` should be "staging" or "production", not "prod"/);
+  const wrongType = await postComment('<DeploymentTable limit="5" />');
+  assert.match(wrongType.body(), /prop "limit" should be a number/);
 });

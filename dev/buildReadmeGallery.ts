@@ -1,7 +1,7 @@
 // Dev tool: regenerate the README's example gallery (between the gallery markers) from examples/*.tsx and the
 // screenshots in docs/examples (made by dev/browser/captureGallery.js). usage: npm run readme-gallery
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { exampleComponents } from "../examples/index.ts";
+import { exampleComponents, examplePosts } from "../examples/index.ts";
 
 const GALLERY: Record<string, { title: string; file: string; blurb: string }> = {
   ReleaseRollout: {
@@ -57,12 +57,19 @@ const GALLERY: Record<string, { title: string; file: string; blurb: string }> = 
     file: "incident.tsx",
     blurb: "Acknowledge, step through statuses and keep a collapsible timeline.",
   },
+  Counter: {
+    title: "Counter",
+    file: "counter.tsx",
+    blurb: "The basics: `Button`, `Toggle`, `Details` and `useSavedState`.",
+  },
   Quiz: { title: "Quiz", file: "quiz.tsx", blurb: "Buttons that change colour to show right and wrong answers." },
   Tabs: { title: "Tabs", file: "tabs.tsx", blurb: "Switch between views of a service: prose, tables and code blocks." },
 };
 
-// The top of the README shows this example's screenshot next to its complete source, so the two always match.
-const HERO = { name: "Counter", file: "counter.tsx" };
+// The top of the README: what someone types in a post, the screenshot of the result, and the component's complete
+// source, all from the same example so they always match.
+const HERO = { name: "DeploymentTable", file: "deploymentTable.tsx" };
+const postFor = (name: string) => examplePosts[name] ?? `<${name} />`;
 
 const missing = Object.keys(exampleComponents).filter((n) => n !== HERO.name && !GALLERY[n]);
 if (missing.length) throw new Error(`examples with no gallery entry: ${missing.join(", ")}`);
@@ -73,7 +80,7 @@ const sections = Object.entries(GALLERY).map(([name, { title, file, blurb }]) =>
   const code = readFileSync(`examples/${file}`, "utf8").trim();
   return `### ${title}
 
-${blurb} Try it: write \`<${name} />\` in an issue, PR or comment.
+${blurb} Try it: write \`${postFor(name).split("\n").at(-1)}\` in an issue, PR or comment.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/examples/${name}-dark.png">
@@ -89,12 +96,20 @@ ${code}
 </details>`;
 });
 
-const hero = `<picture>
+const hero = `**Someone writes this** in a pull request, issue or comment:
+
+\`\`\`md
+${postFor(HERO.name)}
+\`\`\`
+
+**Everyone sees this**, with working buttons:
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/examples/${HERO.name}-dark.png">
-  <img alt="The counter example rendered in a GitHub comment" src="docs/examples/${HERO.name}-light.png" width="640">
+  <img alt="The ${HERO.name} example rendered in a GitHub comment" src="docs/examples/${HERO.name}-light.png" width="640">
 </picture>
 
-That comment is this component, the whole of [\`examples/${HERO.file}\`](examples/${HERO.file}):
+**From this component**, the whole of [\`examples/${HERO.file}\`](examples/${HERO.file}):
 
 \`\`\`tsx
 ${readFileSync(`examples/${HERO.file}`, "utf8").trim()}

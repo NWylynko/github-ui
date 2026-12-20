@@ -8,7 +8,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { startFakeGithub, makePrivateKey } from "./fakeGithub.ts";
 import { createGithubUiServer, createMemoryUiStore, createRenderedImages } from "../src/index.ts";
-import { exampleComponents } from "../examples/index.ts";
+import { exampleComponents, examplePosts } from "../examples/index.ts";
 
 const port = Number(process.env.PORT ?? 3100);
 const publicUrl = `http://localhost:${port}`;
@@ -59,10 +59,11 @@ async function renderWithGithub(markdown: string) {
   return html;
 }
 
-const AVATAR = `<svg width="32" height="32" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#8250df"/><text x="16" y="16" text-anchor="middle" dominant-baseline="central" font-family="ui-monospace,monospace" font-size="12" font-weight="700" fill="#fff">&lt;/&gt;</text></svg>`;
+// A person's post (the app edits it in place), so a plain person avatar.
+const AVATAR = `<svg width="32" height="32" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#8c959f"/><circle cx="16" cy="12.5" r="5.5" fill="#fff"/><path d="M6.5 27.5c1.8-5 5.4-7.5 9.5-7.5s7.7 2.5 9.5 7.5" fill="#fff"/></svg>`;
 const commentCard = (name: string, html: string, id: number) => `
 <div class="gh-comment" id="comment-${id}" data-app="${name}">
-  <div class="gh-comment-header">${AVATAR}<b>gh-ui</b><span class="gh-label">Bot</span><span class="gh-muted">commented now</span><span class="gh-dots">···</span></div>
+  <div class="gh-comment-header">${AVATAR}<b>octocat</b><span class="gh-muted">commented now · edited</span><span class="gh-dots">···</span></div>
   <div class="markdown-body">${html}</div>
 </div>`;
 const page = (title: string, body: string) => `<!doctype html><meta charset="utf-8"><title>${title}</title>
@@ -98,9 +99,9 @@ const server = http.createServer(async (req, res) => {
 });
 await new Promise<void>((r) => server.listen(port, r));
 
-// Each example: someone writes `<Name />` in a comment on its own fake issue, and the app swaps it for the UI.
+// Each example: someone writes its post (default: just `<Name />`) and the app swaps the tag for the UI.
 for (const [i, name] of appNames.entries()) {
-  const comment = gh.createComment("preview", "demo", i + 1, `<${name} />`);
+  const comment = gh.createComment("preview", "demo", i + 1, examplePosts[name] ?? `<${name} />`);
   const body = JSON.stringify({
     action: "created",
     installation: { id: 1 },

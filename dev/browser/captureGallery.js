@@ -9,6 +9,7 @@ async (mcpPage) => {
   const BASE = "http://localhost:3100/preview";
   const CLICKS = {
     Counter: ["Increment", "Increment", "Increment", "Loud mode"],
+    DeploymentTable: [], // the starting state shows both buttons
     Poll: ["Vote Node", "Vote Node", "Vote Deno"],
     DeployDashboard: ["Promote staging → production"],
     ReleaseChecklist: ["Docs updated"],
