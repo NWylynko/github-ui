@@ -5,7 +5,8 @@
     "test": "node --import tsx --test test/*.test.tsx",
     "typecheck": "tsc",
     "dev": "node --import tsx --watch examples/server.tsx",
-    "preview": "node --import tsx dev/preview.tsx"
+    "preview": "node --import tsx dev/preview.tsx",
+    "check-app": "node --import tsx dev/checkGithubApp.ts"
   },
   "repository": {
     "type": "git",

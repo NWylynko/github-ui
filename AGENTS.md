@@ -21,6 +21,8 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 - `npm run typecheck`
 - `npm run preview`: http://localhost:3100/preview (no watch, so restart it after changes)
 - `npm run dev`: needs the env vars listed in README
+- `npm run check-app -- <appId> <keyPath>`: verifies the app id and key match, then prints the webhook URL, permissions and which repos the app is installed on
+- Local secrets live outside the repo in `~/github-ui-secrets/` (`webhook-secret`, `private-key.pem`). The dev app is `jsx-github-ui`, id 6307564
 
 ## Public URL (dev)
 - Use a Cloudflare quick tunnel: `~/.local/bin/cloudflared tunnel --no-autoupdate --url http://localhost:3000`. It's installed under ~ so it survives restarts. The URL changes every time the tunnel restarts, so update `PUBLIC_URL` and the GitHub App's webhook URL when it does.
