@@ -32,9 +32,16 @@ const removeChild = (p: { children: MdNode[] }, c: MdNode) => {
 // the same on every re-render AND after a server restart (useId isn't: on the client it's a global counter), and
 // static JSX slots keep their index even when a `{cond && …}` sibling appears.
 const CLICKABLE = new Set(["gh-button", "gh-rendered"]);
+/**
+ * Wraps a UI's own component. Clickable ids only count the tree inside it, so the library can change what it wraps
+ * UIs in (providers, error boundaries) without changing the ids of buttons already posted on GitHub.
+ */
+export function UiIdRoot({ children }: { children?: ReactNode }) {
+  return children;
+}
 function treePositionId(fiber: any) {
   const parts: string[] = [];
-  for (let f = fiber; f; f = f.return) {
+  for (let f = fiber; f && f.type !== UiIdRoot; f = f.return) {
     const t = f.type;
     const name = typeof t === "string" ? t : (t?.displayName ?? t?.name ?? "");
     parts.push(`${f.key ?? f.index}:${name}`);

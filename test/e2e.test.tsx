@@ -508,3 +508,12 @@ test("after a restart, changed data doesn't block clicks; only changed buttons d
   assert.match(c.body(), /svc@v5 \(shared\), refreshed 1 times/, "the click ran");
   assert.ok(!warnings.some((w) => w.includes("differs from")), warnings.join("\n"));
 });
+
+test("button ids depend only on the component's own tree, so posted UIs survive library changes", async () => {
+  const c = await postComment("<Counter />");
+  // Pinned: if this changes, every UI already posted on GitHub gets refreshed instead of clicked.
+  assert.deepEqual(
+    ["Increment", "Reset"].map((alt) => findButton(c.body(), alt).id.replace(/^gh-ui-[^-]+-/, "")),
+    ["e72443e9f5be7", "e471e8d4828c5"],
+  );
+});

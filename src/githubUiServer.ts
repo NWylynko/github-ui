@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import { App, Octokit } from "octokit";
 import { createNodeMiddleware } from "@octokit/webhooks";
 import { createElement, type ComponentType } from "react";
-import { createMarkdownRoot, type MarkdownRoot } from "./markdownRenderer.ts";
+import { createMarkdownRoot, UiIdRoot, type MarkdownRoot } from "./markdownRenderer.ts";
 import type { RenderedImage, RenderedImages } from "./renderedImages.ts";
 import type { StoredUi, UiPlacement, UiStore } from "./uiStore.ts";
 import { SavedStateContext, type SavedStateBag } from "./savedState.ts";
@@ -149,7 +149,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
           : themedPictureHtml(r.alt, light, dark, image);
       },
     });
-    const app = createElement(Component, props);
+    const app = createElement(UiIdRoot, null, createElement(Component, props));
     const tree = () =>
       createElement(
         DataContext.Provider,
