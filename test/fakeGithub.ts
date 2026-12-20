@@ -1,0 +1,45 @@
+// Fake GitHub REST API: just enough endpoints for a GitHub App to post/edit issue comments.
+import http from "node:http";
+import crypto from "node:crypto";
+export type FakeComment = { id: number; body: string; issue: number; owner: string; repo: string };
+export async function startFakeGithub() {
+  const comments = new Map<number, FakeComment>();
+  let nextId = 1000;
+  const writes: string[] = [];
+  const server = http.createServer(async (req, res) => {
+    let raw = "";
+    for await (const c of req) raw += c;
+    const body = raw ? JSON.parse(raw) : {};
+    const url = new URL(req.url!, "http://x");
+    let m;
+    const send = (s: number, j: unknown) => {
+      res.writeHead(s, { "content-type": "application/json" });
+      res.end(JSON.stringify(j));
+    };
+    if (req.method === "POST" && (m = url.pathname.match(/^\/app\/installations\/(\d+)\/access_tokens$/)))
+      return send(201, { token: "ghs_fake", expires_at: new Date(Date.now() + 36e5).toISOString() });
+    if (req.method === "POST" && (m = url.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/comments$/))) {
+      const c = { id: nextId++, body: body.body, issue: +m[3], owner: m[1], repo: m[2] };
+      comments.set(c.id, c);
+      writes.push(`create ${c.id}`);
+      return send(201, c);
+    }
+    if (req.method === "PATCH" && (m = url.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/issues\/comments\/(\d+)$/))) {
+      const c = comments.get(+m[3]);
+      if (!c) return send(404, { message: "Not Found" });
+      c.body = body.body;
+      writes.push(`update ${c.id}`);
+      return send(200, c);
+    }
+    send(404, { message: `fake github: unhandled ${req.method} ${url.pathname}` });
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const baseUrl = `http://localhost:${(server.address() as any).port}`;
+  return { baseUrl, comments, writes, close: () => new Promise((r) => server.close(r)) };
+}
+export function makePrivateKey() {
+  return crypto
+    .generateKeyPairSync("rsa", { modulusLength: 2048 })
+    .privateKey.export({ type: "pkcs1", format: "pem" })
+    .toString();
+}

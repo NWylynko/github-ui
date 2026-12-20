@@ -1,0 +1,32 @@
+{
+  "name": "github-ui",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node --import tsx --test test/*.test.tsx",
+    "typecheck": "tsc",
+    "dev": "node --import tsx --watch examples/server.tsx"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nwylynko/github-ui.git"
+  },
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/nwylynko/github-ui/issues"
+  },
+  "homepage": "https://github.com/nwylynko/github-ui#readme",
+  "dependencies": {
+    "octokit": "^5.0.7",
+    "react": "^19.3.1",
+    "react-reconciler": "^0.34.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-reconciler": "^0.34.1",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
+}
