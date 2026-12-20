@@ -1000,4 +1000,4 @@ To add your own UI, write a component and register it in [`examples/index.ts`](e
 - **Each click is a page load:** about 1.5s from click to the updated page. Most of that is GitHub saving the edit.
 - **Clicks are anonymous:** anyone who can see the UI can click it. Links are signed, so nobody can forge a click for a button that wasn't rendered.
 - **State lives in the server's memory:** after a restart, existing UIs stop responding (clicks get a "no longer running" page).
-- **The GitHub mobile app is untested.**
+- **GitHub mobile app (iOS):** UIs display properly in the app, but tapping a button opens github.com in a browser, where the click works.

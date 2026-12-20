@@ -61,10 +61,9 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 
 ## Verified in the GitHub mobile app (iOS, 2026-12-20, by Nick)
 
-- Rendered pictures show in the app's dark theme, and clicks work.
+- UIs display natively in the app (themed pictures follow the app's dark theme). Tapping a button leaves the app: the click opens github.com in a browser, and the click works there. So the app is fine for viewing, but not for interacting.
 - An `<img>` with both `width` and `height` gets squashed sideways when the screen is narrower than `width`. Rendered pictures carry `width` only, so the height follows.
 
 ## Unverified on real GitHub
 
 - Logged-in view (it probably bypasses the edge cache)
-- GitHub mobile app: whether links open in an in-app browser, and where you end up after a click
