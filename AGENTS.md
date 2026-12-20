@@ -22,6 +22,10 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 - `npm run preview`: http://localhost:3100/preview (no watch, so restart it after changes)
 - `npm run dev`: needs the env vars listed in README
 
+## Public URL (dev)
+- Use a Cloudflare quick tunnel: `~/.local/bin/cloudflared tunnel --no-autoupdate --url http://localhost:3000`. It's installed under ~ so it survives restarts. The URL changes every time the tunnel restarts, so update `PUBLIC_URL` and the GitHub App's webhook URL when it does.
+- This machine's DNS lags behind on new `*.trycloudflare.com` names. Test with `curl --resolve <host>:443:<ip>`, using the IP from `cloudflare-dns.com/dns-query`.
+
 ## Gotchas
 
 - `package.json` must stay `"type": "module"` (octokit is ESM-only)
