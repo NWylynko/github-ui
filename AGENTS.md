@@ -8,6 +8,9 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 
 ## Layout
 
+- Rendering is async: `createMarkdownRoot` uses a concurrent root, and `render`/`act` wait until React has no pending work (`FiberRoot.pendingLanes === 0`) and every `useData` load has settled. Findings from spikes (2026-12-20, React 19.3): `async function` components are rejected outside React Server Components ("async Client Component"). `use(promise)` + Suspense works, but React holds a revealed fallback for ~300ms before swapping content in. With no Suspense boundary, an update that suspends keeps the previous output and commits once with the data, which is what we want (no fallback, no timers). A legacy root never retried suspended work.
+- `src/data.ts`: `useData` + `DataCycle` (one per mount/click; same key = one load; 10s timeout -> `DataLoadError`). `src/uiErrorBoundary.ts` shows load or render errors as a warning in the post and resets on the next cycle.
+- After a restart, a restored UI counts as stale only if its buttons (id + label) differ from the stored markdown, so live data changing doesn't block clicks.
 - `src/markdownRenderer.ts`: custom react-reconciler that renders host elements (`gh-md`, `gh-button`, `gh-details`) to GFM. `gh-button` is serialised through a `renderButton` callback, so the renderer doesn't know about URLs. `act()` flushes state updates after handlers run.
 - `src/components.tsx`: public components. Element ids come from `useId()`, sanitised.
 - `src/linkButtons.ts`: SVG drawing (estimated text width, Primer-ish palette), content-addressed image URLs, HMAC-signed click URLs (`u` ui id, `e` element, `v` value, `s` sig), and the link HTML. The link HTML must stay on one line.

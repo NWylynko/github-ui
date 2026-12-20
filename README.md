@@ -1027,6 +1027,7 @@ createGithubUiServer({
 |---|---|
 | `Button` | A clickable button image. `variant`: `default` · `primary` · `danger`. `minWidth` for equal-width grid cells. |
 | `Toggle` | An on/off switch. Controlled: `checked` + `onChange(next)`. |
+| `useData(key, loader)` | Load data while rendering, like an async server component: `const deploys = useData(["deploys", env], () => api.list(env))`. Returns the value directly; the post never shows a loading state. Loaded fresh when the UI is added and on every click; the same key loads once per click. A failing or slow (10s) loader shows a warning in its place. |
 | `useSavedState(key, initial)` | Like `useState`, but saved in Postgres after every click, so the UI survives restarts and deploys. `key` must be unique in the UI; values must be JSON. Plain `useState` still works for throwaway state. |
 | `Row` | A line of buttons. Consecutive `Row`s stack tightly, so they can form a grid or a vertical list. |
 | `Text`, `Heading`, `Markdown` | Plain markdown, so bold, tables, code blocks and emoji all work. |

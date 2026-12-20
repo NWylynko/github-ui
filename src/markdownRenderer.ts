@@ -1,10 +1,14 @@
 import crypto from "node:crypto";
 // React reconciler that renders to GitHub-flavored markdown instead of DOM (like Ink does for terminals).
 import Reconciler from "react-reconciler";
-import { DefaultEventPriority, LegacyRoot } from "react-reconciler/constants.js";
+import { ConcurrentRoot, DefaultEventPriority } from "react-reconciler/constants.js";
 import { createContext, type ReactElement, type ReactNode } from "react";
 
-type MdNode = { type: string; props: any; children: MdNode[] } | { type: "#text"; text: string };
+// `hidden`: React hides content behind a Suspense fallback; hidden nodes aren't part of the markdown.
+type MdNode =
+  | { type: string; props: any; children: MdNode[]; hidden?: boolean }
+  | { type: "#text"; text: string; hidden?: boolean };
+const visible = (nodes: MdNode[]) => nodes.filter((n) => !n.hidden);
 type MdContainer = { children: MdNode[]; onCommit: () => void };
 let currentPriority = DefaultEventPriority;
 const noop = () => {};
@@ -73,6 +77,8 @@ const markdownHostConfig: any = {
   prepareForCommit: () => null,
   resetAfterCommit: (c: MdContainer) => c.onCommit(),
   preparePortalMount: noop,
+  supportsMicrotasks: true,
+  scheduleMicrotask: queueMicrotask,
   scheduleTimeout: setTimeout,
   cancelTimeout: clearTimeout,
   noTimeout: -1,
@@ -82,10 +88,10 @@ const markdownHostConfig: any = {
   prepareScopeUpdate: noop,
   getInstanceFromScope: () => null,
   detachDeletedInstance: noop,
-  hideInstance: noop,
-  unhideInstance: noop,
-  hideTextInstance: noop,
-  unhideTextInstance: noop,
+  hideInstance: (i: MdNode) => void (i.hidden = true),
+  unhideInstance: (i: MdNode) => void (i.hidden = false),
+  hideTextInstance: (i: MdNode) => void (i.hidden = true),
+  unhideTextInstance: (i: MdNode) => void (i.hidden = false),
   resetTextContent: noop,
   NotPendingTransition: null,
   HostTransitionContext: createContext(null) as any,
@@ -161,7 +167,7 @@ function serializeMdNode(n: MdNode, ser: Serializers): string {
 function serializeBlocks(nodes: MdNode[], ser: Serializers): string {
   let out = "";
   let prev: MdNode | undefined;
-  for (const n of nodes) {
+  for (const n of visible(nodes)) {
     if (prev)
       out +=
         prev.type === "#text" && n.type === "#text"
@@ -178,7 +184,7 @@ function serializeBlocks(nodes: MdNode[], ser: Serializers): string {
 }
 // Latest props of every rendered button, keyed by element id, so a click finds the current handler.
 function collectButtons(nodes: MdNode[], into = new Map<string, ButtonElementProps>()) {
-  for (const n of nodes)
+  for (const n of visible(nodes))
     if (n.type !== "#text") {
       if (n.type === "gh-button")
         into.set((n as any).props.id, { ...(n as any).props, label: textOf((n as any).children) });
@@ -200,7 +206,7 @@ function collectButtons(nodes: MdNode[], into = new Map<string, ButtonElementPro
 }
 
 function collectRendered(nodes: MdNode[], into: RenderedElementProps[] = []) {
-  for (const n of nodes)
+  for (const n of visible(nodes))
     if (n.type !== "#text") {
       if (n.type === "gh-rendered") into.push((n as any).props);
       collectRendered((n as any).children, into);
@@ -209,19 +215,31 @@ function collectRendered(nodes: MdNode[], into: RenderedElementProps[] = []) {
 }
 
 export type MarkdownRoot = {
-  render(el: ReactNode): void;
+  /** Render (or re-render) the tree and wait until it has settled, data loads included. */
+  render(el: ReactNode): Promise<void>;
+  /** Schedule a re-render without waiting (for use inside act, so it batches with the handler's updates). */
+  update(el: ReactNode): void;
   markdown(): string;
   buttons(): Map<string, ButtonElementProps>;
   /** Every <Rendered> picture currently in the tree (their images must be prepared before markdown()). */
   rendered(): RenderedElementProps[];
-  act<T>(fn: () => T | Promise<T>): Promise<void>;
+  /** Run an event handler, then wait until every update it caused (and the data they load) has settled. */
+  act(fn: () => unknown): Promise<void>;
 };
-export function createMarkdownRoot(opts: { onError: (e: unknown) => void } & Serializers): MarkdownRoot {
+export function createMarkdownRoot(
+  opts: {
+    onError: (e: unknown) => void;
+    /** The current data cycle (see data.ts): settled() resolves when its loads have; `pending` counts them. */
+    data?: () => { settled(): Promise<unknown>; pending: number };
+  } & Serializers,
+): MarkdownRoot {
   const container: MdContainer = { children: [], onCommit: noop };
   const errs = (e: unknown) => opts.onError(e);
+  // Concurrent root: an update that suspends on data (use() in useData) keeps the previous output and commits once
+  // the data is there, with no fallback in between. Legacy roots don't retry suspended work properly.
   const root = markdownReconciler.createContainer(
     container,
-    LegacyRoot,
+    ConcurrentRoot,
     null,
     false,
     null,
@@ -232,20 +250,37 @@ export function createMarkdownRoot(opts: { onError: (e: unknown) => void } & Ser
     noop,
     null,
   );
-  return {
-    render(el) {
-      markdownReconciler.updateContainerSync(el, root, null, null);
+  // Done when React has no pending work for this root (FiberRoot.pendingLanes, an internal field that's been stable
+  // since React 17). Suspended work stays pending until its data arrives, so: wait for the data, give the
+  // scheduler a turn, check again.
+  async function settle() {
+    for (let loadRounds = 0; ;) {
       markdownReconciler.flushSyncWork();
+      markdownReconciler.flushPassiveEffects();
+      markdownReconciler.flushSyncWork();
+      if ((root as any).pendingLanes === 0) return;
+      if (opts.data?.().pending && ++loadRounds > 50)
+        throw new Error(
+          "gh-ui: rendering never settled: a component keeps loading new data (an unstable useData key?)",
+        );
+      await opts.data?.().settled();
+      await new Promise((r) => setImmediate(r));
+    }
+  }
+  return {
+    async render(el) {
+      markdownReconciler.updateContainer(el, root, null, null);
+      await settle();
+    },
+    update(el) {
+      markdownReconciler.updateContainer(el, root, null, null);
     },
     markdown: () => serializeBlocks(container.children, opts),
     buttons: () => collectButtons(container.children),
     rendered: () => collectRendered(container.children),
-    // Run event handlers and flush every resulting state update before we read the markdown back.
     async act(fn) {
-      await markdownReconciler.flushSyncFromReconciler(fn as any);
-      markdownReconciler.flushSyncWork();
-      markdownReconciler.flushPassiveEffects();
-      markdownReconciler.flushSyncWork();
+      await fn();
+      await settle();
     },
   };
 }

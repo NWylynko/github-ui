@@ -12,6 +12,8 @@ import { createMarkdownRoot, type MarkdownRoot } from "./markdownRenderer.ts";
 import type { RenderedImage, RenderedImages } from "./renderedImages.ts";
 import type { UiPlacement, UiStore } from "./uiStore.ts";
 import { SavedStateContext, type SavedStateBag } from "./savedState.ts";
+import { DataContext, DataCycle } from "./data.ts";
+import { UiErrorBoundary } from "./uiErrorBoundary.ts";
 import {
   ERROR_REGION_ID,
   findComponentTags,
@@ -73,11 +75,18 @@ type MountedUi = Post & {
   root: MarkdownRoot;
   /** Renders <Rendered> pictures that changed, then the markdown. Always use this rather than root.markdown(). */
   renderMarkdown: () => Promise<string>;
+  /** Runs a click handler in a new data cycle and waits until the UI has settled. */
+  runCycle: (handler?: () => unknown) => Promise<void>;
   /** The UI's markdown as last written to GitHub (the inside of its region). */
   lastBody: string;
 };
 
 const WRITE_PERMISSIONS = new Set(["admin", "maintain", "write"]);
+/** Every link button in some markdown, as "id=alt" lines: what each click link on GitHub points at. */
+const buttonSignature = (markdown: string) =>
+  [...markdown.matchAll(/<a id="([^"]+)" href="[^"]*"><picture>.*?<img alt="([^"]*)"/g)]
+    .map((m) => `${m[1]}=${m[2]}`)
+    .join("\n");
 
 export function createGithubUiServer(opts: GithubUiServerOptions) {
   const log = opts.log ?? console;
@@ -98,14 +107,25 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
   };
   const isRegistered = (name: string) => componentEntry(name) !== null;
 
-  function mountUi(uiId: string, Component: ComponentType<any>, props: TagProps, savedValues: Record<string, unknown>) {
+  /** Mount a component and render it once, data loads included. */
+  async function mountUi(
+    uiId: string,
+    Component: ComponentType<any>,
+    props: TagProps,
+    savedValues: Record<string, unknown>,
+  ) {
     const saved: SavedStateBag = { values: savedValues };
+    // Each mount and each click is a data "cycle": a new DataCycle drops the previous loads, and the new context
+    // value makes every useData caller re-render and load fresh data. The error boundary resets each cycle too.
+    let cycleNumber = 0;
+    let data = { cycle: new DataCycle() };
     // Images for <Rendered> pictures, keyed by element id; filled before each markdown pass.
     const renderedById = new Map<string, RenderedImage>();
     const clickUrl = (elementId: string, value: string) =>
       buttonClickUrl(publicUrl, opts.webhookSecret, uiId, elementId, value);
     const root = createMarkdownRoot({
       onError: (e) => log.error(`[gh-ui] render error in ui ${uiId}`, e),
+      data: () => data.cycle,
       renderButton: (b) => {
         const value = b.kind === "toggle" ? (b.checked ? "0" : "1") : "";
         const img = { label: b.label, kind: b.kind, variant: b.variant, checked: b.checked, minWidth: b.minWidth };
@@ -127,7 +147,31 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
           : themedPictureHtml(r.alt, light, dark, image);
       },
     });
-    root.render(createElement(SavedStateContext.Provider, { value: saved }, createElement(Component, props)));
+    const app = createElement(Component, props);
+    const tree = () =>
+      createElement(
+        DataContext.Provider,
+        { value: data },
+        createElement(
+          SavedStateContext.Provider,
+          { value: saved },
+          createElement(
+            UiErrorBoundary,
+            { cycle: cycleNumber, onError: (e: unknown) => log.warn(`[gh-ui] ui ${uiId} shows an error:`, e) },
+            app,
+          ),
+        ),
+      );
+    /** Start a new cycle (fresh data), run the click handler if any, and wait for everything to settle. */
+    const runCycle = (handler?: () => unknown) => {
+      cycleNumber++;
+      data = { cycle: new DataCycle() };
+      return root.act(async () => {
+        await handler?.();
+        root.update(tree());
+      });
+    };
+    await root.render(tree());
     async function renderMarkdown() {
       const rendered = root.rendered();
       if (rendered.length && !opts.renderedImages)
@@ -140,7 +184,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
       );
       return root.markdown();
     }
-    return { root, renderMarkdown, saved };
+    return { root, renderMarkdown, saved, runCycle };
   }
 
   const saveUi = (ui: MountedUi) =>
@@ -233,7 +277,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
       return { region: errorRegion(tagText, `\`<${parsed.name} />\` needs write access to the repo to add.`) };
     }
     const uiId = newUiId();
-    const { root, renderMarkdown, saved } = mountUi(uiId, entry.component, parsed.props, {});
+    const { root, renderMarkdown, saved, runCycle } = await mountUi(uiId, entry.component, parsed.props, {});
     const markdown = await renderMarkdown();
     const ui: MountedUi = {
       ...post,
@@ -244,6 +288,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
       saved,
       root,
       renderMarkdown,
+      runCycle,
       lastBody: markdown,
     };
     return { region: regionMarkdown(uiId, tagText, markdown), ui };
@@ -354,12 +399,19 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
           log.error(`[gh-ui] ui ${uiId} is <${stored.component} />, which this server no longer has`);
           return null;
         }
-        const { root, renderMarkdown, saved } = mountUi(uiId, entry.component, stored.props, stored.state);
-        const ui: MountedUi = { ...stored, root, renderMarkdown, saved, lastBody: stored.body };
+        const { root, renderMarkdown, saved, runCycle } = await mountUi(
+          uiId,
+          entry.component,
+          stored.props,
+          stored.state,
+        );
+        const ui: MountedUi = { ...stored, root, renderMarkdown, saved, runCycle, lastBody: stored.body };
         const markdown = await renderMarkdown();
         mounted.set(uiId, ui);
         log.info(`[gh-ui] restored ui ${uiId} (${stored.tag}) from the store`);
-        return { ui, stale: markdown !== stored.body };
+        // Compare the buttons (id + label), not the whole markdown: data the UI loads may have changed since,
+        // which is fine; what matters is that every click link still means the same button.
+        return { ui, stale: buttonSignature(markdown) !== buttonSignature(stored.body) };
       })().finally(() => restoring.delete(uiId));
       restoring.set(uiId, job);
     }
@@ -379,8 +431,8 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
     log.info(
       `[gh-ui] ui ${ui.uiId}: ${button.kind} "${button.label}" clicked${button.kind === "toggle" ? ` -> ${value}` : ""}`,
     );
-    if (button.kind === "toggle") await ui.root.act(() => button.onChange!(value === "1"));
-    else await ui.root.act(() => button.onClick!());
+    if (button.kind === "toggle") await ui.runCycle(() => button.onChange!(value === "1"));
+    else await ui.runCycle(() => button.onClick!());
     const markdown = await ui.renderMarkdown();
     let writeMs: number | undefined;
     if (markdown !== ui.lastBody) {

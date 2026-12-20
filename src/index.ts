@@ -15,3 +15,4 @@ export {
   type StoredUi,
   type UiPlacement,
 } from "./uiStore.ts";
+export { useData, DataLoadError } from "./data.ts";

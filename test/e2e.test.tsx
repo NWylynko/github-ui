@@ -13,6 +13,7 @@ import {
   Text,
   createRenderedImages,
   createPostgresUiStore,
+  useData,
   useSavedState,
 } from "../src/index.ts";
 import { buttonClickUrl } from "../src/linkButtons.ts";
@@ -78,6 +79,26 @@ function GreetingApp({ name, times = 1 }: { name: string; times?: number }) {
   return <Text>{Array.from({ length: times }, () => `Hi ${name}!`).join(" ")}</Text>;
 }
 
+// A stand-in for a real data source (a deploy tool, CI, an API). Tests change what it returns.
+const fakeApi = { version: "v1", calls: 0, fail: false };
+async function fetchVersion(service: string) {
+  fakeApi.calls++;
+  await new Promise((r) => setImmediate(r));
+  if (fakeApi.fail) throw new Error("deploy API is down");
+  return `${service}@${fakeApi.version}`;
+}
+function LiveVersionApp({ service }: { service: string }) {
+  const [refreshes, setRefreshes] = useSavedState("refreshes", 0);
+  const version = useData(["version", service], () => fetchVersion(service));
+  const again = useData(["version", service], () => fetchVersion(service)); // same key: loaded once
+  return (
+    <>
+      <Text>{`${version} (${again === version ? "shared" : "loaded twice"}), refreshed ${refreshes} times`}</Text>
+      <Button onClick={() => setRefreshes((n) => n + 1)}>Refresh</Button>
+    </>
+  );
+}
+
 const secret = "test-secret";
 const gh = await startFakeGithub();
 const server = http.createServer();
@@ -107,6 +128,7 @@ function startUiServer() {
       Greeting: { component: GreetingApp, props: { name: "string", times: "number" } },
       PublicPoll: { component: CounterApp, allow: "anyone" },
       DeploymentTable: exampleComponents.DeploymentTable,
+      LiveVersion: { component: LiveVersionApp, props: { service: "string" } },
     },
     store,
     renderedImages: createRenderedImages({
@@ -440,4 +462,36 @@ test("the DeploymentTable example: props from the tag, promote and roll back", a
   assert.match(typo.body(), /`env` should be "staging" or "production", not "prod"/);
   const wrongType = await postComment('<DeploymentTable limit="5" />');
   assert.match(wrongType.body(), /prop "limit" should be a number/);
+});
+
+test("components load data with useData: fresh on mount and after every click, once per key", async () => {
+  fakeApi.version = "v1";
+  fakeApi.calls = 0;
+  const c = await postComment('<LiveVersion service="api" />');
+  assert.equal(regionContent(c.body()).split("\n")[0], "api@v1 (shared), refreshed 0 times");
+  assert.equal(fakeApi.calls, 1, "two useData calls with the same key load once");
+  fakeApi.version = "v2";
+  await click(findButton(c.body(), "Refresh").href);
+  assert.match(c.body(), /api@v2 \(shared\), refreshed 1 times/, "a click reloads the data");
+});
+
+test("a failing loader shows a warning in the post; fixing the tag mounts it again", async () => {
+  fakeApi.version = "v3";
+  fakeApi.fail = true;
+  const c = await postComment('<LiveVersion service="web" />');
+  assert.match(c.body(), /couldn't load: deploy API is down/);
+  fakeApi.fail = false;
+  await editComment(c.id, c.body().replace('service="web"', 'service="web2"'));
+  assert.match(c.body(), /web2@v3 \(shared\)/);
+});
+
+test("after a restart, changed data doesn't block clicks; only changed buttons do", async () => {
+  fakeApi.version = "v4";
+  const c = await postComment('<LiveVersion service="svc" />');
+  await restartServer();
+  fakeApi.version = "v5";
+  warnings.length = 0;
+  await click(findButton(c.body(), "Refresh").href);
+  assert.match(c.body(), /svc@v5 \(shared\), refreshed 1 times/, "the click ran");
+  assert.ok(!warnings.some((w) => w.includes("differs from")), warnings.join("\n"));
 });
