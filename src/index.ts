@@ -1,6 +1,11 @@
 export * from "./components.tsx";
 export { createMarkdownRoot } from "./markdownRenderer.ts";
-export { createGithubUiServer, type GithubUiServerOptions } from "./githubUiServer.ts";
+export {
+  createGithubUiServer,
+  type GithubUiServerOptions,
+  type GithubUiComponent,
+  type ComponentPropTypes,
+} from "./githubUiServer.ts";
 export { createRenderedImages, type RenderedImages, type RenderedImageOptions } from "./renderedImages.ts";
 export { useSavedState } from "./savedState.ts";
 export {

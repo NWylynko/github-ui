@@ -45,7 +45,7 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 - The host config is typed `any` on purpose: the reconciler's typings change with every React release
 - Durability: `src/uiStore.ts` (Postgres, or memory for the preview) holds every UI (app, placement, last markdown, `useSavedState` values in `src/savedState.ts`) and every rendered picture. A click for a UI that isn't in memory restores it (`restoreUi`). If the restored markdown differs from the stored markdown, the click is NOT run: the UI is rewritten and a warning is logged.
 - Clickable element ids come from the React tree position (`treePositionId` in `src/markdownRenderer.ts`), not `useId`: on the client, `useId` is a global counter, so its ids change after a restart.
-- Stopping dev processes: `pkill -f` here can exit 0 without stopping the process. Use `kill $(pgrep -f "^node --import tsx examples/server.tsx")` (anchored, so it can't match your own shell), check it's gone, then start the new one in a separate command.
+- Stopping processes: Playwright installs SIGTERM/SIGINT handlers that swallow the signal, which made `kill`/`pkill` look flaky. `createRenderedImages` now launches Chromium with those handlers off, and `examples/server.tsx` handles SIGTERM itself (closes the server, Chromium and the store, then exits). Use an anchored pattern, e.g. `kill $(pgrep -f "^node --import tsx examples/server.tsx")`, so it can't match your own shell.
 - The api.github.com/markdown preview is unauthenticated, so it's limited to 60 requests/hour
 
 ## Verified on real GitHub (2026-12-20, NWylynko/github-ui issue #1, logged-out browser)

@@ -73,6 +73,10 @@ function TabsWithCounterApp() {
   );
 }
 
+function GreetingApp({ name, times = 1 }: { name: string; times?: number }) {
+  return <Text>{Array.from({ length: times }, () => `Hi ${name}!`).join(" ")}</Text>;
+}
+
 const secret = "test-secret";
 const gh = await startFakeGithub();
 const server = http.createServer();
@@ -94,7 +98,14 @@ function startUiServer() {
     webhookSecret: secret,
     baseUrl: gh.baseUrl,
     publicUrl,
-    apps: { counter: CounterApp, grid: GridApp, shadcn: ShadcnApp, tabs: TabsWithCounterApp },
+    components: {
+      Counter: CounterApp,
+      Grid: GridApp,
+      Shadcn: ShadcnApp,
+      TabsWithCounter: TabsWithCounterApp,
+      Greeting: { component: GreetingApp, props: { name: "string", times: "number" } },
+      PublicPoll: { component: CounterApp, allow: "anyone" },
+    },
     store,
     renderedImages: createRenderedImages({
       chromiumPath: process.env.CHROMIUM_PATH ?? "/usr/bin/chromium",
@@ -118,7 +129,7 @@ after(async () => {
 });
 
 const repo = { name: "demo", owner: { login: "octo" }, full_name: "octo/demo" };
-const human = { login: "alice", id: 1, type: "User" };
+const alice = { login: "alice", id: 1, type: "User" };
 async function sendWebhook(event: string, payload: any) {
   const body = JSON.stringify({ installation: { id: 42 }, repository: repo, issue: { number: 7 }, ...payload });
   const sig = "sha256=" + crypto.createHmac("sha256", secret).update(body).digest("hex");
@@ -133,6 +144,24 @@ async function sendWebhook(event: string, payload: any) {
     },
   });
   assert.equal(res.status, 200, await res.text());
+}
+// People writing and editing posts: the fake GitHub gets the text, then the app gets the webhook.
+async function postComment(text: string, sender = alice) {
+  const c = gh.createComment("octo", "demo", 7, text);
+  await sendWebhook("issue_comment", { action: "created", sender, comment: c });
+  return { id: c.id, html_url: c.html_url, body: () => gh.comments.get(c.id)!.body };
+}
+async function editComment(id: number, text: string, sender = alice) {
+  const c = gh.comments.get(id)!;
+  c.body = text;
+  await sendWebhook("issue_comment", { action: "edited", sender, comment: c });
+}
+let nextIssue = 100;
+async function openIssue(text: string, kind: "issues" | "pull_request" = "issues", sender = alice) {
+  const issue = gh.createIssue("octo", "demo", nextIssue++, text);
+  if (kind === "issues") await sendWebhook("issues", { action: "opened", sender, issue });
+  else await sendWebhook("pull_request", { action: "opened", sender, pull_request: issue, number: issue.number });
+  return { ...issue, body: () => gh.issues.get(`octo/demo#${issue.number}`)!.body };
 }
 const unescapeHtml = (s: string) =>
   s.replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">");
@@ -152,18 +181,18 @@ async function click(href: string) {
   const res = await fetch(href, { redirect: "manual" });
   return { status: res.status, location: res.headers.get("location"), text: await res.text() };
 }
+/** The markdown inside the first gh-ui region (what the component rendered). */
+const regionContent = (body: string) =>
+  body.match(/<!-- gh-ui:start \S+ [\s\S]*? -->\n\n([\s\S]*?)\n\n<!-- gh-ui:end/)![1];
 
-let comment: { id: number; html_url: string; body: string };
-const body = () => gh.comments.get(comment.id)!.body;
+let comment: Awaited<ReturnType<typeof postComment>>;
+const body = () => comment.body();
 
-test("slash command posts a UI comment made of link buttons", async () => {
-  await sendWebhook("issue_comment", { action: "created", sender: human, comment: { id: 1, body: "/gh-ui counter" } });
-  const created = [...gh.comments.values()];
-  assert.equal(created.length, 1);
-  comment = created[0];
-  assert.match(body(), /### Counter/);
+test("a component tag in a comment becomes a live UI; the text around it stays", async () => {
+  comment = await postComment("Here's the counter:\n\n<Counter />\n\nHave fun!");
+  assert.match(body(), /^Here's the counter:\n\n<!-- gh-ui:start \S+ <Counter \/> -->\n\n### Counter/);
+  assert.match(body(), /<!-- gh-ui:end \S+ -->\n\nHave fun!$/);
   assert.match(body(), /Count: \*\*0\*\*/);
-  assert.doesNotMatch(body(), /- \[ \]/, "no checkboxes any more");
   const inc = findButton(body(), "Increment");
   assert.ok(inc.href.startsWith(`${publicUrl}/gh-ui/click?`));
   assert.ok(inc.light.startsWith(`${publicUrl}/gh-ui/button.svg?`));
@@ -183,7 +212,7 @@ test("button images are SVGs that contain the label and escape it", async () => 
   assert.doesNotMatch(await (await fetch(evil)).text(), /<script>/);
 });
 
-test("clicking a Button runs onClick, updates the comment, then redirects back to it", async () => {
+test("clicking a Button runs onClick, updates the post, then redirects back to it", async () => {
   const res = await click(findButton(body(), "Increment").href);
   assert.equal(res.status, 302);
   // GitHub edge-caches issue pages for logged-out visitors by URL for a few seconds; a unique query
@@ -191,8 +220,7 @@ test("clicking a Button runs onClick, updates the comment, then redirects back t
   const back = new URL(res.location!);
   const expected = new URL(comment.html_url);
   assert.equal(back.origin + back.pathname, expected.origin + expected.pathname);
-  // Land on the clicked button itself. GitHub prefixes user ids with "user-content-"; that id is in the
-  // server-rendered HTML, so the browser can jump to it while parsing instead of waiting for GitHub's JS.
+  // Land on the clicked button itself. GitHub prefixes user ids with "user-content-".
   const inc = findButton(body(), "Increment");
   assert.match(inc.id, /^gh-ui-/);
   assert.equal(inc.id, inc.id.toLowerCase(), "GitHub lowercases ids, so the fragment would miss");
@@ -201,6 +229,8 @@ test("clicking a Button runs onClick, updates the comment, then redirects back t
   const again = new URL((await click(findButton(body(), "Increment").href)).location!);
   assert.notEqual(again.searchParams.get("gh-ui"), back.searchParams.get("gh-ui"));
   assert.match(body(), /Count: \*\*2\*\*/);
+  assert.match(body(), /^Here's the counter:/);
+  assert.match(body(), /Have fun!$/);
 });
 
 test("clicking a Toggle flips it and its image shows the new state", async () => {
@@ -225,46 +255,93 @@ test("concurrent clicks are serialized and none are lost", async () => {
   assert.match(body(), /Count: \*\*4!!!\*\*/);
 });
 
+test("the app's own edits come back as webhooks and change nothing", async () => {
+  const before = gh.writes.length;
+  await editComment(comment.id, body());
+  assert.equal(gh.writes.length, before);
+});
+
+test("edits the author makes around a UI are kept when it's clicked", async () => {
+  await editComment(comment.id, body().replace("Have fun!", "Have fun! (edited)"));
+  await click(findButton(body(), "Increment").href);
+  assert.match(body(), /Count: \*\*5!!!\*\*/);
+  assert.match(body(), /Have fun! \(edited\)$/);
+});
+
 // A UI in the issue/PR description sits at the top of the page, so landing back needs no scrolling at all
 // (GitHub's issue page smooth-scrolls to any #fragment after load, which is what makes comment UIs jump).
-test("an issue opened with just a slash command becomes a UI in its description", async () => {
-  gh.issues.set("octo/demo#8", { body: "/gh-ui counter" });
-  const issue = { number: 8, body: "/gh-ui counter", html_url: "https://github.com/octo/demo/issues/8" };
-  await sendWebhook("issues", { action: "opened", sender: human, issue });
-  const issueBody = () => gh.issues.get("octo/demo#8")!.body;
-  assert.match(issueBody(), /Count: \*\*0\*\*/);
-  const res = await click(findButton(issueBody(), "Increment").href);
+test("a tag in an issue description becomes a UI there; clicks land back without scrolling", async () => {
+  const issue = await openIssue("Tracking the release.\n\n<Counter />");
+  assert.match(issue.body(), /^Tracking the release\.\n\n<!-- gh-ui:start/);
+  const res = await click(findButton(issue.body(), "Increment").href);
   assert.equal(res.status, 302);
   const back = new URL(res.location!);
   assert.equal(back.origin + back.pathname, issue.html_url);
   assert.equal(back.hash, "", "no fragment: the page should not scroll");
-  assert.match(back.searchParams.get("gh-ui") ?? "", /^\w{8,}$/);
-  assert.match(issueBody(), /Count: \*\*1\*\*/);
+  assert.match(issue.body(), /Count: \*\*1\*\*/);
 });
 
-test("pull requests work the same way", async () => {
-  gh.issues.set("octo/demo#9", { body: "/gh-ui counter" });
-  const pull_request = { number: 9, body: "/gh-ui counter", html_url: "https://github.com/octo/demo/pull/9" };
-  await sendWebhook("pull_request", { action: "opened", sender: human, pull_request, number: 9 });
-  const prBody = () => gh.issues.get("octo/demo#9")!.body;
-  await click(findButton(prBody(), "Increment").href);
-  assert.match(prBody(), /Count: \*\*1\*\*/);
+test("pull request descriptions work the same way", async () => {
+  const pr = await openIssue("<Counter />", "pull_request");
+  await click(findButton(pr.body(), "Increment").href);
+  assert.match(pr.body(), /Count: \*\*1\*\*/);
 });
 
-test("an issue whose description isn't a slash command is left alone", async () => {
+test("unregistered tags and tags inside code are left alone", async () => {
   const before = gh.writes.length;
-  gh.issues.set("octo/demo#10", { body: "please fix /gh-ui counter thing" });
-  await sendWebhook("issues", {
-    action: "opened",
-    sender: human,
-    issue: { number: 10, body: "please fix /gh-ui counter thing", html_url: "https://github.com/octo/demo/issues/10" },
-  });
+  const text = "Use `<Counter />` like this:\n\n```md\n<Counter />\n```\n\nand <NotAComponent /> is just text.";
+  const c = await postComment(text);
+  assert.equal(c.body(), text);
   assert.equal(gh.writes.length, before);
 });
 
+test("several components in one post are separate UIs", async () => {
+  const c = await postComment("First:\n\n<Counter />\n\nSecond:\n\n<Counter />");
+  const [first, second] = c.body().split("Second:");
+  await Promise.all([click(findButton(first, "Increment").href), click(findButton(second, "Increment").href)]);
+  await click(findButton(c.body().split("Second:")[1], "Increment").href);
+  const [a, b] = c.body().split("Second:");
+  assert.match(a, /Count: \*\*1\*\*/);
+  assert.match(b, /Count: \*\*2\*\*/);
+});
+
+test("props come from the tag; a bad tag shows an error until the author fixes it", async () => {
+  const ok = await postComment('<Greeting name="Nick" times={2} />');
+  assert.equal(regionContent(ok.body()), "Hi Nick! Hi Nick!");
+  const bad = await postComment('<Greeting nmae="Nick" />');
+  assert.match(bad.body(), /unknown prop "nmae"/);
+  assert.match(bad.body(), /<!-- gh-ui:start error <Greeting nmae="Nick" \/> -->/, "the tag is kept for editing");
+  await editComment(bad.id, bad.body().replace("nmae=", "name="));
+  assert.equal(regionContent(bad.body()), "Hi Nick!");
+});
+
+test("editing a tag's props in its marker re-mounts the UI with them", async () => {
+  const c = await postComment('<Greeting name="Nick" />');
+  await editComment(c.id, c.body().replace('name="Nick"', 'name="Ada" times={3}'));
+  assert.equal(regionContent(c.body()), "Hi Ada! Hi Ada! Hi Ada!");
+});
+
+test("if the author deletes a UI, its old links get a 410 and the post is untouched", async () => {
+  const c = await postComment("<Counter />");
+  const inc = findButton(c.body(), "Increment").href;
+  await editComment(c.id, "never mind");
+  const res = await click(inc);
+  assert.equal(res.status, 410);
+  assert.equal(c.body(), "never mind");
+});
+
+test("only people with write access can add components, unless a component allows anyone", async () => {
+  gh.permissions.set("mallory", "read");
+  const mallory = { login: "mallory", id: 2, type: "User" };
+  const denied = await postComment("<Counter />", mallory);
+  assert.match(denied.body(), /needs write access/);
+  assert.doesNotMatch(denied.body(), /Increment/);
+  const allowed = await postComment("<PublicPoll />", mallory);
+  assert.match(allowed.body(), /Count: \*\*0\*\*/);
+});
+
 test("Rows stack tightly (hard line breaks) and minWidth gives equal-width cells", async () => {
-  await sendWebhook("issue_comment", { action: "created", sender: human, comment: { id: 2, body: "/gh-ui grid" } });
-  const grid = [...gh.comments.values()].at(-1)!.body;
+  const grid = regionContent((await postComment("<Grid />")).body());
   assert.equal(grid.split("\n").length, 2, `one paragraph, two lines:\n${grid}`);
   assert.match(grid, /<\/a>\\\n<a /, "rows joined by a markdown hard break");
   const widths = await Promise.all(
@@ -276,69 +353,63 @@ test("Rows stack tightly (hard line breaks) and minWidth gives equal-width cells
 });
 
 test("Rendered turns any React (here shadcn + Tailwind) into themed pictures, clickable with onClick", async () => {
-  await sendWebhook("issue_comment", { action: "created", sender: human, comment: { id: 3, body: "/gh-ui shadcn" } });
-  const c = [...gh.comments.values()].at(-1)!;
+  const c = await postComment("<Shadcn />");
   // Width only: a height attribute makes narrow screens (the GitHub mobile app) squash the picture sideways.
-  const card = c.body.match(/<img alt="Deploys: 0" src="([^"]+)" width="(\d+)">/);
-  assert.ok(card, `no rendered card image (with width and no height) in:\n${c.body}`);
+  const card = c.body().match(/<img alt="Deploys: 0" src="([^"]+)" width="(\d+)">/);
+  assert.ok(card, `no rendered card image (with width and no height) in:\n${c.body()}`);
   assert.ok(Number(card[2]) > 200, "card keeps its CSS width");
   const png = await fetch(card[1]);
   assert.equal(png.status, 200);
   assert.equal(png.headers.get("content-type"), "image/png");
   assert.deepEqual([...new Uint8Array(await png.arrayBuffer()).slice(1, 4)], [80, 78, 71], "PNG signature");
-  const dark = c.body.match(/srcset="([^"]+-dark\.png)"/)![1];
+  const dark = c.body().match(/srcset="([^"]+-dark\.png)"/)![1];
   assert.equal((await fetch(dark)).status, 200);
-  const deploy = findButton(c.body, "Deploy");
+  const deploy = findButton(c.body(), "Deploy");
   assert.match(deploy.light, /\/gh-ui\/rendered\/[0-9a-f]+-light\.png$/);
   await click(deploy.href);
-  assert.match(gh.comments.get(c.id)!.body, /alt="Deploys: 1"/);
+  assert.match(c.body(), /alt="Deploys: 1"/);
 });
 
 test("a restarted server picks up where it left off (state in Postgres)", async () => {
-  await sendWebhook("issue_comment", { action: "created", sender: human, comment: { id: 4, body: "/gh-ui counter" } });
-  const c = [...gh.comments.values()].at(-1)!;
-  const now = () => gh.comments.get(c.id)!.body;
-  await click(findButton(now(), "Increment").href);
-  await click(findButton(now(), "Increment").href);
-  await click(findButton(now(), "Loud mode").href);
-  assert.match(now(), /Count: \*\*2!!!\*\*/);
+  const c = await postComment("<Counter />");
+  await click(findButton(c.body(), "Increment").href);
+  await click(findButton(c.body(), "Increment").href);
+  await click(findButton(c.body(), "Loud mode").href);
+  assert.match(c.body(), /Count: \*\*2!!!\*\*/);
   await restartServer();
-  const res = await click(findButton(now(), "Increment").href);
+  const res = await click(findButton(c.body(), "Increment").href);
   assert.equal(res.status, 302, res.text);
-  assert.match(now(), /Count: \*\*3!!!\*\*/, "count and the toggle both survived the restart");
+  assert.match(c.body(), /Count: \*\*3!!!\*\*/, "count and the toggle both survived the restart");
 });
 
 test("rendered pictures survive a restart (stored in Postgres)", async () => {
-  await sendWebhook("issue_comment", { action: "created", sender: human, comment: { id: 5, body: "/gh-ui shadcn" } });
-  const c = [...gh.comments.values()].at(-1)!;
-  const card = c.body.match(/<img alt="Deploys: 0" src="([^"]+)"/)![1];
+  const c = await postComment("<Shadcn />");
+  const card = c.body().match(/<img alt="Deploys: 0" src="([^"]+)"/)![1];
   await restartServer();
   const png = await fetch(card);
   assert.equal(png.status, 200);
   assert.equal(png.headers.get("content-type"), "image/png");
-  await click(findButton(gh.comments.get(c.id)!.body, "Deploy").href);
-  assert.match(gh.comments.get(c.id)!.body, /alt="Deploys: 1"/);
+  await click(findButton(c.body(), "Deploy").href);
+  assert.match(c.body(), /alt="Deploys: 1"/);
 });
 
 test("if a restored UI doesn't match what's on GitHub, the click refreshes it instead of guessing", async () => {
-  await sendWebhook("issue_comment", { action: "created", sender: human, comment: { id: 6, body: "/gh-ui tabs" } });
-  const c = [...gh.comments.values()].at(-1)!;
-  const now = () => gh.comments.get(c.id)!.body;
-  await click(findButton(now(), "Switch tab").href);
-  assert.match(now(), /Tab B, count 0/);
-  const addLink = findButton(now(), "B only: add").href;
+  const c = await postComment("<TabsWithCounter />");
+  await click(findButton(c.body(), "Switch tab").href);
+  assert.match(c.body(), /Tab B, count 0/);
+  const addLink = findButton(c.body(), "B only: add").href;
   await restartServer();
   warnings.length = 0;
   const res = await click(addLink);
   assert.equal(res.status, 302, "lands back on the page");
-  assert.match(now(), /Tab A, count 0/, "refreshed to the restored render; the click did not run");
+  assert.match(c.body(), /Tab A, count 0/, "refreshed to the restored render; the click did not run");
   assert.ok(
     warnings.some((w) => w.includes("differs from")),
     `expected a warning, got: ${warnings.join("\n")}`,
   );
-  await click(findButton(now(), "Switch tab").href);
-  await click(findButton(now(), "B only: add").href);
-  assert.match(now(), /Tab B, count 1/, "and it works normally from there");
+  await click(findButton(c.body(), "Switch tab").href);
+  await click(findButton(c.body(), "B only: add").href);
+  assert.match(c.body(), /Tab B, count 1/, "and it works normally from there");
 });
 
 test("a click for a UI the database has never seen gets a 410", async () => {

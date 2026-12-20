@@ -53,9 +53,13 @@ export function createRenderedImages(opts: RenderedImageOptions) {
   let context: Promise<BrowserContext> | undefined;
   // One long-lived browser + context (creating a context per render cost ~1s); each render gets its own tab.
   const getContext = () =>
-    (context ??= (browser ??= chromium.launch({ executablePath: opts.chromiumPath })).then((b) =>
-      b.newContext({ deviceScaleFactor: 2, viewport: { width: maxWidth + 40, height: 2400 } }),
-    ));
+    (context ??= (browser ??= chromium.launch({
+      executablePath: opts.chromiumPath,
+      // Playwright's own signal handlers swallow SIGTERM, so the server never exits; the app handles shutdown.
+      handleSIGTERM: false,
+      handleSIGINT: false,
+      handleSIGHUP: false,
+    })).then((b) => b.newContext({ deviceScaleFactor: 2, viewport: { width: maxWidth + 40, height: 2400 } })));
   // A small pool of reusable tabs: opening a tab cost ~300ms, more than the render itself.
   const POOL_SIZE = 3;
   const idlePages: Page[] = [];

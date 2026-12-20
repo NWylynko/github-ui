@@ -1,7 +1,8 @@
-// GitHub App server: `/gh-ui <app>` mounts a React app as a comment; clicks on its link buttons hit /gh-ui/click,
-// run the handler, rewrite the comment, then redirect the browser back to it.
-// Every UI is saved in the UiStore (where it lives, its markdown, its useSavedState values), so after a restart the
-// first click on a UI re-mounts it from the store.
+// GitHub App server. Registered components written as tags in posts (`<DeploymentTable env="prod" />` in an issue or
+// PR description or a comment) are swapped for live UIs, each in its own marked region of the post (postRegions.ts).
+// Clicks on a UI's link buttons hit /gh-ui/click, run the handler, rewrite only that region, then redirect the browser
+// back. Every UI is saved in the UiStore (where it lives, its tag and props, its markdown, its useSavedState values),
+// so after a restart the first click on a UI re-mounts it from the store.
 import http from "node:http";
 import crypto from "node:crypto";
 import { App, Octokit } from "octokit";
@@ -11,6 +12,16 @@ import { createMarkdownRoot, type MarkdownRoot } from "./markdownRenderer.ts";
 import type { RenderedImage, RenderedImages } from "./renderedImages.ts";
 import type { UiPlacement, UiStore } from "./uiStore.ts";
 import { SavedStateContext, type SavedStateBag } from "./savedState.ts";
+import {
+  ERROR_REGION_ID,
+  findComponentTags,
+  findRegions,
+  parseComponentTag,
+  regionMarkdown,
+  replaceRegion,
+  spliceAll,
+  type TagProps,
+} from "./postRegions.ts";
 import {
   buttonClickUrl,
   buttonImageUrl,
@@ -23,42 +34,53 @@ import {
   verifyClickParams,
 } from "./linkButtons.ts";
 
+export type ComponentPropTypes = Record<string, "string" | "number" | "boolean">;
+/**
+ * A component people can use as a tag in posts. Either the component itself, or with options:
+ * - `props`: the props a tag may set, with their types. Unknown or mistyped props show an error in the post.
+ * - `allow`: who may add it. "write" (default): people with write access to the repo. "anyone": anyone who can post.
+ */
+export type GithubUiComponent =
+  ComponentType<any> | { component: ComponentType<any>; props?: ComponentPropTypes; allow?: "anyone" | "write" };
+
 export type GithubUiServerOptions = {
   appId: number | string;
   privateKey: string;
   webhookSecret: string;
   /** Public origin of this server (no trailing slash). Button links and images point here. */
   publicUrl: string;
-  apps: Record<string, ComponentType>;
+  /** Components by tag name: `{ DeploymentTable }` lets people write `<DeploymentTable />`. */
+  components: Record<string, GithubUiComponent>;
   /** Where UIs are saved so they survive restarts: createPostgresUiStore(url) (or createMemoryUiStore() to experiment). */
   store: UiStore;
-  /** Needed by apps that use <Rendered> (shadcn, Tailwind, any React as pictures). See createRenderedImages. */
+  /** Needed by components that use <Rendered> (any React UI library, as pictures). See createRenderedImages. */
   renderedImages?: RenderedImages;
   baseUrl?: string;
-  command?: string;
   log?: Pick<Console, "info" | "warn" | "error">;
 };
-type MountedUi = {
+
+/** A post (comment or issue/PR description) that can hold UIs. */
+type Post = { owner: string; repo: string; installationId: number; placement: UiPlacement; pageUrl: string };
+type MountedUi = Post & {
   uiId: string;
-  /** Key in `apps`. */
-  app: string;
+  /** Tag name, the key in `components`. */
+  component: string;
+  /** The tag as written in the post (kept in the region's start marker). */
+  tag: string;
+  props: TagProps;
   /** useSavedState values, saved to the store after every click. */
   saved: SavedStateBag;
   root: MarkdownRoot;
   /** Renders <Rendered> pictures that changed, then the markdown. Always use this rather than root.markdown(). */
   renderMarkdown: () => Promise<string>;
+  /** The UI's markdown as last written to GitHub (the inside of its region). */
   lastBody: string;
-  owner: string;
-  repo: string;
-  installationId: number;
-  placement: UiPlacement;
-  pageUrl: string;
-  queue: Promise<void>;
 };
+
+const WRITE_PERMISSIONS = new Set(["admin", "maintain", "write"]);
 
 export function createGithubUiServer(opts: GithubUiServerOptions) {
   const log = opts.log ?? console;
-  const command = opts.command ?? "/gh-ui";
   const publicUrl = opts.publicUrl.replace(/\/$/, "");
   const app = new App({
     appId: opts.appId,
@@ -69,8 +91,14 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
   // UIs live here while the process runs; the store has all of them, and restoreUi() brings one back on demand.
   const mounted = new Map<string, MountedUi>();
   const { store } = opts;
+  const componentEntry = (name: string) => {
+    const entry = Object.hasOwn(opts.components, name) ? opts.components[name] : undefined;
+    if (!entry) return null;
+    return typeof entry === "object" && "component" in entry ? entry : { component: entry };
+  };
+  const isRegistered = (name: string) => componentEntry(name) !== null;
 
-  function mountUi(uiId: string, Component: ComponentType, savedValues: Record<string, unknown>) {
+  function mountUi(uiId: string, Component: ComponentType<any>, props: TagProps, savedValues: Record<string, unknown>) {
     const saved: SavedStateBag = { values: savedValues };
     // Images for <Rendered> pictures, keyed by element id; filled before each markdown pass.
     const renderedById = new Map<string, RenderedImage>();
@@ -99,7 +127,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
           : themedPictureHtml(r.alt, light, dark, image);
       },
     });
-    root.render(createElement(SavedStateContext.Provider, { value: saved }, createElement(Component)));
+    root.render(createElement(SavedStateContext.Provider, { value: saved }, createElement(Component, props)));
     async function renderMarkdown() {
       const rendered = root.rendered();
       if (rendered.length && !opts.renderedImages)
@@ -115,21 +143,12 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
     return { root, renderMarkdown, saved };
   }
 
-  /** "/gh-ui <app>" (the whole text) -> the app component, or null if the text isn't a command for us. */
-  function parseUiCommand(text: string | null | undefined) {
-    const [cmd, name, ...rest] = (text ?? "").trim().split(/\s+/);
-    if (cmd !== command || rest.length) return null;
-    const Component = opts.apps[name];
-    if (!Component) {
-      log.warn(`[gh-ui] ${command}: unknown app "${name}", known: ${Object.keys(opts.apps).join(", ")}`);
-      return null;
-    }
-    return { name, Component };
-  }
   const saveUi = (ui: MountedUi) =>
     store.saveUi({
       uiId: ui.uiId,
-      app: ui.app,
+      component: ui.component,
+      tag: ui.tag,
+      props: ui.props,
       owner: ui.owner,
       repo: ui.repo,
       installationId: ui.installationId,
@@ -138,12 +157,187 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
       body: ui.lastBody,
       state: ui.saved.values,
     });
-  async function registerUi(ui: Omit<MountedUi, "queue">) {
-    const full = { ...ui, queue: Promise.resolve() };
-    mounted.set(ui.uiId, full);
-    await saveUi(full);
-    log.info(`[gh-ui] mounted "${ui.app}" as ui ${ui.uiId} in the ${ui.placement.kind} of ${ui.pageUrl}`);
+  const newUiId = () => crypto.randomBytes(9).toString("base64url");
+
+  // ---- posts: reading, writing, and one queue per post so clicks and edits never overwrite each other ----
+  const postKey = (p: Post) =>
+    `${p.owner}/${p.repo}:${p.placement.kind === "comment" ? `comment ${p.placement.commentId}` : `#${p.placement.issueNumber}`}`;
+  const postQueues = new Map<string, Promise<unknown>>();
+  function withPost<T>(post: Post, fn: () => Promise<T>): Promise<T> {
+    const key = postKey(post);
+    const run = (postQueues.get(key) ?? Promise.resolve()).then(fn);
+    const settled = run.then(
+      () => {},
+      () => {},
+    );
+    postQueues.set(key, settled);
+    settled.then(() => postQueues.get(key) === settled && postQueues.delete(key));
+    return run;
   }
+  async function readPost(octokit: Octokit, post: Post) {
+    const { owner, repo, placement } = post;
+    if (placement.kind === "comment")
+      return (await octokit.rest.issues.getComment({ owner, repo, comment_id: placement.commentId })).data.body ?? "";
+    return (await octokit.rest.issues.get({ owner, repo, issue_number: placement.issueNumber })).data.body ?? "";
+  }
+  async function writePost(octokit: Octokit, post: Post, body: string) {
+    const { owner, repo, placement } = post;
+    if (placement.kind === "comment")
+      await octokit.rest.issues.updateComment({ owner, repo, comment_id: placement.commentId, body });
+    else await octokit.rest.issues.update({ owner, repo, issue_number: placement.issueNumber, body });
+  }
+  /** Rewrite one UI's region with fresh markdown. False if its region is gone (the author removed it). */
+  async function writeRegion(octokit: Octokit, ui: MountedUi, markdown: string) {
+    const current = await readPost(octokit, ui);
+    const next = replaceRegion(current, ui.uiId, regionMarkdown(ui.uiId, ui.tag, markdown));
+    if (next === null) return false;
+    await writePost(octokit, ui, next);
+    ui.lastBody = markdown;
+    return true;
+  }
+
+  // ---- tags -> UIs ----
+  const errorRegion = (tagText: string, message: string) =>
+    regionMarkdown(ERROR_REGION_ID, tagText, `> [!WARNING]\n> **gh-ui:** ${message}`);
+
+  async function canAdd(octokit: Octokit, post: Post, allow: "anyone" | "write", sender: string) {
+    if (allow === "anyone") return true;
+    const { data } = await octokit.rest.repos.getCollaboratorPermissionLevel({
+      owner: post.owner,
+      repo: post.repo,
+      username: sender,
+    });
+    return WRITE_PERMISSIONS.has(data.permission);
+  }
+
+  /** Mount the UI a tag asks for. Returns the region to put in the post, plus the new UI (none for errors). */
+  async function mountFromTag(octokit: Octokit, post: Post, tagText: string, sender: string) {
+    const parsed = parseComponentTag(tagText);
+    if ("error" in parsed) return { region: errorRegion(tagText, parsed.error) };
+    const entry = componentEntry(parsed.name);
+    if (!entry) return { region: errorRegion(tagText, `there's no component called \`${parsed.name}\`.`) };
+    if (entry.props)
+      for (const [name, value] of Object.entries(parsed.props)) {
+        const type = entry.props[name];
+        if (!type) {
+          const known = Object.keys(entry.props).map((p) => `\`${p}\``);
+          const takes = known.length ? `it takes ${known.join(", ")}` : "it takes no props";
+          return { region: errorRegion(tagText, `unknown prop "${name}" on \`${parsed.name}\` (${takes}).`) };
+        }
+        if (typeof value !== type)
+          return { region: errorRegion(tagText, `prop "${name}" should be a ${type}, got ${JSON.stringify(value)}.`) };
+      }
+    const allow = entry.allow ?? "write";
+    if (!(await canAdd(octokit, post, allow, sender))) {
+      log.warn(`[gh-ui] ${sender} can't add <${parsed.name} /> on ${post.pageUrl}: needs write access`);
+      return { region: errorRegion(tagText, `\`<${parsed.name} />\` needs write access to the repo to add.`) };
+    }
+    const uiId = newUiId();
+    const { root, renderMarkdown, saved } = mountUi(uiId, entry.component, parsed.props, {});
+    const markdown = await renderMarkdown();
+    const ui: MountedUi = {
+      ...post,
+      uiId,
+      component: parsed.name,
+      tag: tagText,
+      props: parsed.props,
+      saved,
+      root,
+      renderMarkdown,
+      lastBody: markdown,
+    };
+    return { region: regionMarkdown(uiId, tagText, markdown), ui };
+  }
+
+  /** What in this post needs (re-)mounting: bare tags, error regions, and regions whose tag the author changed. */
+  async function tagsToMount(body: string) {
+    const todo: { start: number; end: number; tagText: string }[] = [];
+    for (const r of findRegions(body)) {
+      if (r.uiId !== ERROR_REGION_ID) {
+        const tag = mounted.get(r.uiId)?.tag ?? (await store.loadUi(r.uiId))?.tag;
+        if (tag === undefined || tag === r.tagText) continue;
+      }
+      todo.push({ start: r.start, end: r.end, tagText: r.tagText });
+    }
+    for (const t of findComponentTags(body, isRegistered))
+      if (t.text.includes("--"))
+        log.warn(`[gh-ui] skipping a tag containing "--" (it can't go in a marker): ${t.text}`);
+      else todo.push({ start: t.start, end: t.end, tagText: t.text });
+    return todo;
+  }
+
+  /** A post was created or edited: swap its component tags for UIs. */
+  async function processPost(
+    octokit: Octokit,
+    post: Post,
+    webhookBody: string,
+    sender: { login: string; type: string },
+  ) {
+    // Our own edits (and any bot's) come back as webhooks; only people add components.
+    if (sender.type === "Bot") return;
+    if (!(await tagsToMount(webhookBody)).length) return;
+    await withPost(post, async () => {
+      // Re-read inside the queue: a click may have rewritten the post since this webhook was sent.
+      const body = await readPost(octokit, post);
+      const todo = await tagsToMount(body);
+      const results = await Promise.all(todo.map((t) => mountFromTag(octokit, post, t.tagText, sender.login)));
+      const next = spliceAll(
+        body,
+        todo.map((t, i) => ({ start: t.start, end: t.end, text: results[i].region })),
+      );
+      if (next === body) return;
+      await writePost(octokit, post, next);
+      for (const { ui } of results)
+        if (ui) {
+          mounted.set(ui.uiId, ui);
+          await saveUi(ui);
+          log.info(`[gh-ui] mounted ${ui.tag} as ui ${ui.uiId} in the ${ui.placement.kind} of ${ui.pageUrl}`);
+        }
+    });
+  }
+
+  app.webhooks.on(["issue_comment.created", "issue_comment.edited"], ({ octokit, payload }) =>
+    processPost(
+      octokit as Octokit,
+      {
+        owner: payload.repository.owner.login,
+        repo: payload.repository.name,
+        installationId: payload.installation!.id,
+        placement: { kind: "comment", commentId: Number(payload.comment.id) },
+        pageUrl: payload.comment.html_url,
+      },
+      payload.comment.body ?? "",
+      payload.sender,
+    ),
+  );
+  const onDescription = (
+    octokit: Octokit,
+    payload: {
+      repository: { owner: { login: string }; name: string };
+      installation?: { id: number };
+      sender: { login: string; type: string };
+    },
+    target: { number: number; body?: string | null; html_url: string },
+  ) =>
+    processPost(
+      octokit,
+      {
+        owner: payload.repository.owner.login,
+        repo: payload.repository.name,
+        installationId: payload.installation!.id,
+        placement: { kind: "description", issueNumber: target.number },
+        pageUrl: target.html_url,
+      },
+      target.body ?? "",
+      payload.sender,
+    );
+  app.webhooks.on(["issues.opened", "issues.edited"], ({ octokit, payload }) =>
+    onDescription(octokit as Octokit, payload, payload.issue),
+  );
+  app.webhooks.on(["pull_request.opened", "pull_request.edited"], ({ octokit, payload }) =>
+    onDescription(octokit as Octokit, payload, payload.pull_request),
+  );
+  app.webhooks.onError((e) => log.error("[gh-ui] webhook handler failed", e));
 
   // After a restart: rebuild a UI from the store. Its React tree is re-rendered from the saved state; if that doesn't
   // reproduce what's on GitHub exactly (some plain useState was lost), click links may now point at different
@@ -155,112 +349,28 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
       job = (async () => {
         const stored = await store.loadUi(uiId);
         if (!stored) return null;
-        const Component = opts.apps[stored.app];
-        if (!Component) {
-          log.error(`[gh-ui] ui ${uiId} is app "${stored.app}", which this server no longer has`);
+        const entry = componentEntry(stored.component);
+        if (!entry) {
+          log.error(`[gh-ui] ui ${uiId} is <${stored.component} />, which this server no longer has`);
           return null;
         }
-        const { root, renderMarkdown, saved } = mountUi(uiId, Component, stored.state);
-        const ui: MountedUi = {
-          ...stored,
-          root,
-          renderMarkdown,
-          saved,
-          lastBody: stored.body,
-          queue: Promise.resolve(),
-        };
-        const body = await renderMarkdown();
+        const { root, renderMarkdown, saved } = mountUi(uiId, entry.component, stored.props, stored.state);
+        const ui: MountedUi = { ...stored, root, renderMarkdown, saved, lastBody: stored.body };
+        const markdown = await renderMarkdown();
         mounted.set(uiId, ui);
-        log.info(`[gh-ui] restored ui ${uiId} ("${stored.app}") from the store`);
-        return { ui, stale: body !== stored.body };
+        log.info(`[gh-ui] restored ui ${uiId} (${stored.tag}) from the store`);
+        return { ui, stale: markdown !== stored.body };
       })().finally(() => restoring.delete(uiId));
       restoring.set(uiId, job);
     }
     return job;
   }
 
-  async function writeBody(ui: MountedUi, body: string) {
-    const octokit = await app.getInstallationOctokit(ui.installationId);
-    if (ui.placement.kind === "comment")
-      await octokit.rest.issues.updateComment({
-        owner: ui.owner,
-        repo: ui.repo,
-        comment_id: ui.placement.commentId,
-        body,
-      });
-    else
-      await octokit.rest.issues.update({
-        owner: ui.owner,
-        repo: ui.repo,
-        issue_number: ui.placement.issueNumber,
-        body,
-      });
-    ui.lastBody = body;
-  }
-  const newUiId = () => crypto.randomBytes(9).toString("base64url");
-
-  // A comment that is just "/gh-ui <app>" gets a reply comment holding the UI.
-  app.webhooks.on("issue_comment.created", async ({ octokit, payload }) => {
-    const found = parseUiCommand(payload.comment.body);
-    if (!found) return;
-    const uiId = newUiId();
-    const { root, renderMarkdown, saved } = mountUi(uiId, found.Component, {});
-    const owner = payload.repository.owner.login,
-      repo = payload.repository.name;
-    const body = await renderMarkdown();
-    const { data } = await octokit.rest.issues.createComment({ owner, repo, issue_number: payload.issue.number, body });
-    await registerUi({
-      uiId,
-      app: found.name,
-      saved,
-      root,
-      renderMarkdown,
-      lastBody: body,
-      owner,
-      repo,
-      installationId: payload.installation!.id,
-      placement: { kind: "comment", commentId: Number(data.id) },
-      pageUrl: data.html_url,
-    });
-  });
-
-  // An issue or PR opened with a description that is just "/gh-ui <app>" has its description replaced by the UI.
-  async function mountInDescription(
-    octokit: Octokit,
-    payload: { repository: { owner: { login: string }; name: string }; installation?: { id: number } },
-    target: { number: number; body?: string | null; html_url: string },
-  ) {
-    const found = parseUiCommand(target.body);
-    if (!found) return;
-    const uiId = newUiId();
-    const { root, renderMarkdown, saved } = mountUi(uiId, found.Component, {});
-    const owner = payload.repository.owner.login,
-      repo = payload.repository.name;
-    const body = await renderMarkdown();
-    await octokit.rest.issues.update({ owner, repo, issue_number: target.number, body });
-    await registerUi({
-      uiId,
-      app: found.name,
-      saved,
-      root,
-      renderMarkdown,
-      lastBody: body,
-      owner,
-      repo,
-      installationId: payload.installation!.id,
-      placement: { kind: "description", issueNumber: target.number },
-      pageUrl: target.html_url,
-    });
-  }
-  app.webhooks.on("issues.opened", ({ octokit, payload }) =>
-    mountInDescription(octokit as Octokit, payload, payload.issue),
-  );
-  app.webhooks.on("pull_request.opened", ({ octokit, payload }) =>
-    mountInDescription(octokit as Octokit, payload, payload.pull_request),
-  );
-  app.webhooks.onError((e) => log.error("[gh-ui] webhook handler failed", e));
-
+  /** Runs inside the post's queue. */
   async function handleButtonClick(ui: MountedUi, elementId: string, value: string) {
+    const octokit = await app.getInstallationOctokit(ui.installationId);
+    // Check the UI is still in the post before running anything: its author may have deleted it.
+    if (!findRegions(await readPost(octokit, ui)).some((r) => r.uiId === ui.uiId)) return "removed" as const;
     const button = ui.root.buttons().get(elementId);
     if (!button) {
       log.warn(`[gh-ui] ui ${ui.uiId}: click on ${elementId}, which is no longer rendered (stale page) — ignored`);
@@ -271,11 +381,11 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
     );
     if (button.kind === "toggle") await ui.root.act(() => button.onChange!(value === "1"));
     else await ui.root.act(() => button.onClick!());
-    const body = await ui.renderMarkdown();
+    const markdown = await ui.renderMarkdown();
     let writeMs: number | undefined;
-    if (body !== ui.lastBody) {
+    if (markdown !== ui.lastBody) {
       const tWrite = performance.now();
-      await writeBody(ui, body);
+      if (!(await writeRegion(octokit, ui, markdown))) return "removed" as const;
       writeMs = Math.round(performance.now() - tWrite);
     }
     // Saved even when the markdown didn't change: saved state can change without being visible.
@@ -288,6 +398,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
     res.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
     res.end(text);
   };
+  const removedText = "gh-ui: this UI was removed from its post.";
 
   async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = new URL(req.url ?? "/", "http://local");
@@ -301,7 +412,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
       const png = opts.renderedImages ? await opts.renderedImages.readPng(url.pathname) : null;
       if (png === null) return sendText(res, 404, "gh-ui: not a rendered image path");
       if (png === "missing") {
-        log.warn(`[gh-ui] rendered image ${url.pathname} is not in the cache`);
+        log.warn(`[gh-ui] rendered image ${url.pathname} is not in the store`);
         return sendText(res, 404, "gh-ui: rendered image not found");
       }
       res.writeHead(200, { "content-type": "image/png", "cache-control": "public, max-age=31536000, immutable" });
@@ -326,13 +437,15 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
             `[gh-ui] ui ${ui.uiId}: restored render differs from the markdown on GitHub (some state isn't in useSavedState), ` +
               `so the click on ${click.elementId} was not run; refreshing the UI instead`,
           );
-          const refresh = ui.queue.then(async () => {
-            await writeBody(ui!, await ui!.renderMarkdown());
-            await saveUi(ui!);
-          });
-          ui.queue = refresh.catch(() => {});
+          const staleUi = ui;
           try {
-            await refresh;
+            const ok = await withPost(staleUi, async () => {
+              const octokit = await app.getInstallationOctokit(staleUi.installationId);
+              const fine = await writeRegion(octokit, staleUi, await staleUi.renderMarkdown());
+              if (fine) await saveUi(staleUi);
+              return fine;
+            });
+            if (!ok) return sendText(res, 410, removedText);
           } catch (e) {
             log.error(`[gh-ui] ui ${ui.uiId}: refreshing after restore failed`, e);
             return sendText(res, 500, "gh-ui: refreshing this UI failed on the server, see server logs.");
@@ -341,32 +454,31 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
         }
       }
       const mountedUi = ui;
-      // Serialize per UI so concurrent clicks can't overwrite each other's comment edits.
       const tClick = performance.now();
-      const run = ui.queue.then(() => handleButtonClick(mountedUi, click.elementId, click.value));
-      ui.queue = run.then(
-        () => {},
-        () => {},
-      );
-      let writeMs: number | undefined;
+      let result: Awaited<ReturnType<typeof handleButtonClick>>;
       try {
-        writeMs = await run;
+        result = await withPost(mountedUi, () => handleButtonClick(mountedUi, click.elementId, click.value));
       } catch (e) {
         log.error(`[gh-ui] ui ${ui.uiId}: click handler failed`, e);
         return sendText(res, 500, "gh-ui: the click failed on the server, see server logs.");
       }
+      if (result === "removed") {
+        log.warn(`[gh-ui] ui ${ui.uiId}: clicked, but its region is gone from ${ui.pageUrl} (removed by its author)`);
+        mounted.delete(ui.uiId);
+        return sendText(res, 410, removedText);
+      }
       log.info(
-        `[gh-ui] ui ${ui.uiId}: click handled in ${Math.round(performance.now() - tClick)}ms (GitHub write ${writeMs ?? "skipped"}ms)`,
+        `[gh-ui] ui ${ui.uiId}: click handled in ${Math.round(performance.now() - tClick)}ms (GitHub write ${result ?? "skipped"}ms)`,
       );
-      // GitHub edge-caches issue pages for logged-out visitors (keyed by URL) for several seconds, which would show
-      // the pre-click state, so add a unique, ignored query param.
-      // Scrolling: GitHub's issue page ignores native #fragment scrolling, shows the top of the page, then smooth-scrolls
-      // to the fragment after load. Descriptions are at the top, so they get no fragment and never move. Comments land
-      // on the clicked button's own anchor ("#issuecomment-…" overshoots and snaps back).
       return redirectBack(res, ui, click.elementId);
     }
     return webhookMiddleware(req, res);
   }
+  // GitHub edge-caches issue pages for logged-out visitors (keyed by URL) for several seconds, which would show the
+  // pre-click state, so add a unique, ignored query param.
+  // Scrolling: GitHub's issue page ignores native #fragment scrolling, shows the top of the page, then smooth-scrolls
+  // to the fragment after load. Descriptions are at the top, so they get no fragment and never move. Comments land
+  // on the clicked button's own anchor ("#issuecomment-…" overshoots and snaps back).
   function redirectBack(res: http.ServerResponse, ui: MountedUi, elementId: string) {
     const back = new URL(ui.pageUrl);
     back.searchParams.set("gh-ui", crypto.randomBytes(6).toString("hex"));

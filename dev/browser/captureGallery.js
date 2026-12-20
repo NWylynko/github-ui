@@ -8,23 +8,23 @@ async (mcpPage) => {
   const OUT = "/workspace/.adm/catalog/nwylynko/github-ui/docs/examples";
   const BASE = "http://localhost:3100/preview";
   const CLICKS = {
-    counter: ["Increment", "Increment", "Increment", "Loud mode"],
-    poll: ["Vote Node", "Vote Node", "Vote Deno"],
-    deploy: ["Promote staging → production"],
-    release: ["Docs updated"],
-    flags: ["new-checkout — Redesigned checkout flow"],
-    todo: ["Fix token refresh race"],
-    tictactoe: [{ cell: 1 }, { cell: 2 }],
-    issues: ["Next →"],
-    wizard: ["Next", "Frankfurt"],
-    incident: ["Acknowledge", "Move to 🟠 Identified"],
-    quiz: ["410"],
-    tabs: ["Metrics"],
-    "shadcn-release": ["Promote to Canary 5%"],
-    "shadcn-analytics": ["30d"],
-    "shadcn-player": ["Like"],
+    Counter: ["Increment", "Increment", "Increment", "Loud mode"],
+    Poll: ["Vote Node", "Vote Node", "Vote Deno"],
+    DeployDashboard: ["Promote staging → production"],
+    ReleaseChecklist: ["Docs updated"],
+    FeatureFlags: ["new-checkout — Redesigned checkout flow"],
+    TodoList: ["Fix token refresh race"],
+    TicTacToe: [{ cell: 1 }, { cell: 2 }],
+    PaginatedTable: ["Next →"],
+    OnboardingWizard: ["Next", "Frankfurt"],
+    Incident: ["Acknowledge", "Move to 🟠 Identified"],
+    Quiz: ["410"],
+    Tabs: ["Metrics"],
+    ReleaseRollout: ["Promote to Canary 5%"],
+    AnalyticsDashboard: ["30d"],
+    MusicPlayer: ["Like"],
   };
-  const ONLY = null; // e.g. ["shadcn-player"] to recapture just some examples
+  const ONLY = null; // e.g. ["MusicPlayer"] to recapture just some examples
   const done = [];
   for (const [name, clicks] of Object.entries(CLICKS).filter(([n]) => !ONLY || ONLY.includes(n))) {
     await page.goto(`${BASE}/${name}`);

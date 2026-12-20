@@ -1,5 +1,6 @@
-// Every example app, keyed by the name used in "/gh-ui <name>". Shown off in the README gallery.
-import type { ComponentType } from "react";
+// Every example component, keyed by its tag name: `<Counter />` in a post mounts CounterApp. Shown off in the
+// README gallery.
+import type { GithubUiComponent } from "../src/index.ts";
 import { CounterApp } from "./counter.tsx";
 import { PollApp } from "./poll.tsx";
 import { DeployDashboardApp } from "./deployDashboard.tsx";
@@ -16,21 +17,22 @@ import { ShadcnReleaseApp } from "./shadcnRelease.tsx";
 import { ShadcnAnalyticsApp } from "./shadcnAnalytics.tsx";
 import { ShadcnPlayerApp } from "./shadcnPlayer.tsx";
 
-export const exampleApps: Record<string, ComponentType> = {
-  counter: CounterApp,
-  poll: PollApp,
-  deploy: DeployDashboardApp,
-  release: ReleaseChecklistApp,
-  flags: FeatureFlagsApp,
-  todo: TodoListApp,
-  tictactoe: TicTacToeApp,
-  issues: PaginatedTableApp,
-  wizard: OnboardingWizardApp,
-  incident: IncidentApp,
-  quiz: QuizApp,
-  tabs: TabsApp,
-  // shadcn/ui + Tailwind via <Rendered> (needs renderedImages on the server)
-  "shadcn-release": ShadcnReleaseApp,
-  "shadcn-analytics": ShadcnAnalyticsApp,
-  "shadcn-player": ShadcnPlayerApp,
+export const exampleComponents: Record<string, GithubUiComponent> = {
+  Counter: CounterApp,
+  // Anyone can add a poll; everything else needs write access to the repo (the default).
+  Poll: { component: PollApp, allow: "anyone" },
+  DeployDashboard: DeployDashboardApp,
+  ReleaseChecklist: ReleaseChecklistApp,
+  FeatureFlags: FeatureFlagsApp,
+  TodoList: TodoListApp,
+  TicTacToe: TicTacToeApp,
+  PaginatedTable: PaginatedTableApp,
+  OnboardingWizard: OnboardingWizardApp,
+  Incident: IncidentApp,
+  Quiz: QuizApp,
+  Tabs: TabsApp,
+  // A React UI library + Tailwind via <Rendered> (needs renderedImages on the server)
+  ReleaseRollout: ShadcnReleaseApp,
+  AnalyticsDashboard: ShadcnAnalyticsApp,
+  MusicPlayer: ShadcnPlayerApp,
 };

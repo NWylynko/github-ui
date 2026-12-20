@@ -8,12 +8,12 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { startFakeGithub, makePrivateKey } from "./fakeGithub.ts";
 import { createGithubUiServer, createMemoryUiStore, createRenderedImages } from "../src/index.ts";
-import { exampleApps } from "../examples/index.ts";
+import { exampleComponents } from "../examples/index.ts";
 
 const port = Number(process.env.PORT ?? 3100);
 const publicUrl = `http://localhost:${port}`;
 const secret = "preview-secret";
-const appNames = Object.keys(exampleApps);
+const appNames = Object.keys(exampleComponents);
 // Each example lives on its own fake issue: issue number = index + 1.
 const appNameForIssue = (issue: string) => appNames[Number(issue) - 1];
 const gh = await startFakeGithub((_o, _r, issue, id) => `${publicUrl}/preview/${appNameForIssue(issue)}#comment-${id}`);
@@ -25,7 +25,7 @@ const ui = createGithubUiServer({
   webhookSecret: secret,
   baseUrl: gh.baseUrl,
   publicUrl,
-  apps: exampleApps,
+  components: exampleComponents,
   store,
   renderedImages: createRenderedImages({
     chromiumPath:
@@ -98,14 +98,16 @@ const server = http.createServer(async (req, res) => {
 });
 await new Promise<void>((r) => server.listen(port, r));
 
+// Each example: someone writes `<Name />` in a comment on its own fake issue, and the app swaps it for the UI.
 for (const [i, name] of appNames.entries()) {
+  const comment = gh.createComment("preview", "demo", i + 1, `<${name} />`);
   const body = JSON.stringify({
     action: "created",
     installation: { id: 1 },
     repository: { name: "demo", owner: { login: "preview" } },
     issue: { number: i + 1 },
     sender: { login: "you", id: 1, type: "User" },
-    comment: { id: i + 1, body: `/gh-ui ${name}` },
+    comment,
   });
   const signature = "sha256=" + crypto.createHmac("sha256", secret).update(body).digest("hex");
   const hook = await fetch(`${publicUrl}/api/github/webhooks`, {

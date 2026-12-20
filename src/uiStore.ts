@@ -7,14 +7,17 @@ export type UiPlacement = { kind: "comment"; commentId: number } | { kind: "desc
 
 export type StoredUi = {
   uiId: string;
-  /** Key in the server's `apps`. */
-  app: string;
+  /** Tag name, the key in the server's `components`. */
+  component: string;
+  /** The tag as written in the post, e.g. `<DeploymentTable env="prod" />`. */
+  tag: string;
+  props: Record<string, string | number | boolean>;
   owner: string;
   repo: string;
   installationId: number;
   placement: UiPlacement;
   pageUrl: string;
-  /** The markdown last written to GitHub. */
+  /** The UI's markdown last written to GitHub (the inside of its region in the post). */
   body: string;
   /** useSavedState values by key. */
   state: Record<string, unknown>;
@@ -35,9 +38,11 @@ export type UiStore = {
 export function createPostgresUiStore(databaseUrl: string): UiStore {
   const sql = postgres(databaseUrl, { onnotice: () => {} });
   const ready = sql`
-    create table if not exists gh_ui_uis (
+    create table if not exists gh_ui_mounts (
       ui_id text primary key,
-      app text not null,
+      component text not null,
+      tag text not null,
+      props jsonb not null,
       owner text not null,
       repo text not null,
       installation_id bigint not null,
@@ -63,18 +68,20 @@ export function createPostgresUiStore(databaseUrl: string): UiStore {
     async saveUi(ui) {
       await ready;
       await sql`
-        insert into gh_ui_uis (ui_id, app, owner, repo, installation_id, placement, page_url, body, state)
-        values (${ui.uiId}, ${ui.app}, ${ui.owner}, ${ui.repo}, ${ui.installationId}, ${sql.json(ui.placement)},
+        insert into gh_ui_mounts (ui_id, component, tag, props, owner, repo, installation_id, placement, page_url, body, state)
+        values (${ui.uiId}, ${ui.component}, ${ui.tag}, ${sql.json(ui.props)}, ${ui.owner}, ${ui.repo}, ${ui.installationId}, ${sql.json(ui.placement)},
                 ${ui.pageUrl}, ${ui.body}, ${sql.json(ui.state as postgres.JSONValue)})
         on conflict (ui_id) do update set body = excluded.body, state = excluded.state, updated_at = now()`;
     },
     async loadUi(uiId) {
       await ready;
-      const [row] = await sql`select * from gh_ui_uis where ui_id = ${uiId}`;
+      const [row] = await sql`select * from gh_ui_mounts where ui_id = ${uiId}`;
       if (!row) return null;
       return {
         uiId: row.ui_id,
-        app: row.app,
+        component: row.component,
+        tag: row.tag,
+        props: row.props,
         owner: row.owner,
         repo: row.repo,
         installationId: Number(row.installation_id),
