@@ -26,6 +26,11 @@ export type StoredUi = {
 export type StoredImage = { hash: string; width: number; height: number; light: Buffer; dark: Buffer };
 
 export type UiStore = {
+  /**
+   * Run fn while holding a lock on one post, across every server process sharing this store, so clicks and edits
+   * on the same post never overwrite each other.
+   */
+  withPostLock<T>(postKey: string, fn: () => Promise<T>): Promise<T>;
   saveUi(ui: StoredUi): Promise<void>;
   loadUi(uiId: string): Promise<StoredUi | null>;
   saveImage(image: StoredImage): Promise<void>;
@@ -65,6 +70,14 @@ export function createPostgresUiStore(databaseUrl: string): UiStore {
   );
 
   return {
+    async withPostLock(postKey, fn) {
+      await ready;
+      // A transaction-scoped advisory lock: released when the transaction ends, even if this process dies.
+      return sql.begin(async (tx) => {
+        await tx`select pg_advisory_xact_lock(hashtextextended(${"gh-ui post " + postKey}, 0))`;
+        return fn();
+      }) as Promise<any>;
+    },
     async saveUi(ui) {
       await ready;
       await sql`
@@ -120,6 +133,8 @@ export function createMemoryUiStore(): UiStore {
   const uis = new Map<string, StoredUi>();
   const images = new Map<string, StoredImage>();
   return {
+    // One process only, so the server's own per-post queue is the lock.
+    withPostLock: (_postKey, fn) => fn(),
     saveUi: async (ui) => void uis.set(ui.uiId, structuredClone(ui)),
     loadUi: async (uiId) => structuredClone(uis.get(uiId) ?? null),
     saveImage: async (image) => void images.set(image.hash, image),

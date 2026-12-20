@@ -29,6 +29,8 @@ export type RenderedImageOptions = {
   store: UiStore;
   /** Widest a rendered piece may be, in CSS px. GitHub's comment column is about 760px wide. */
   maxWidth?: number;
+  /** Defaults to console. */
+  log?: Pick<Console, "info" | "error">;
 };
 export type RenderedImage = { hash: string; width: number; height: number };
 const THEMES = ["light", "dark"] as const;
@@ -65,7 +67,20 @@ export function createRenderedImages(opts: RenderedImageOptions) {
   const idlePages: Page[] = [];
   const waitingForPage: ((page: Page) => void)[] = [];
   let pagesCreated = 0;
+  // Start Chromium and open the tabs as soon as the server starts, so no click waits for Chromium to boot (that cost
+  // ~2s on the first click after every deploy).
+  const tWarm = performance.now();
+  let warmUp: Promise<void> | undefined = (async () => {
+    const ctx = await getContext();
+    const pages = await Promise.all(Array.from({ length: POOL_SIZE }, () => ctx.newPage()));
+    pagesCreated += pages.length;
+    idlePages.push(...pages);
+    (opts.log ?? console).info(`[gh-ui] Chromium ready for <Rendered> in ${Math.round(performance.now() - tWarm)}ms`);
+  })();
+  // Fail loudly at startup, not on some later click.
+  warmUp.catch((e) => (opts.log ?? console).error("[gh-ui] Chromium failed to start; <Rendered> won't work", e));
   async function withPage<T>(fn: (page: Page) => Promise<T>): Promise<T> {
+    if (warmUp) await warmUp;
     let page = idlePages.pop();
     if (!page && pagesCreated < POOL_SIZE) {
       pagesCreated++;
@@ -146,6 +161,8 @@ export function createRenderedImages(opts: RenderedImageOptions) {
       return (await opts.store.loadImagePng(m[1], m[2] as "light" | "dark")) ?? ("missing" as const);
     },
     close: async () => {
+      await warmUp?.catch(() => {});
+      warmUp = undefined;
       if (browser) await (await browser).close();
       browser = context = undefined;
       idlePages.length = 0;

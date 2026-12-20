@@ -62,7 +62,7 @@ function GridApp() {
   );
 }
 
-// `count` is saved; `tab` is plain useState, so a restart forgets it (and with it, which buttons were on screen).
+// `count` is saved; `tab` is plain useState, which lasts for one click only (and with it, which buttons were on screen).
 function TabsWithCounterApp() {
   const [count, setCount] = useSavedState("count", 0);
   const [tab, setTab] = useState("A");
@@ -135,18 +135,23 @@ function startUiServer() {
       chromiumPath: process.env.CHROMIUM_PATH ?? "/usr/bin/chromium",
       stylesheet: "examples/ui/theme.css",
       store,
+      log: { info: () => {}, error: console.error },
     }),
     log: { info: () => {}, warn: (...a: unknown[]) => warnings.push(a.join(" ")), error: console.error },
   });
 }
 const privateKey = makePrivateKey();
 let ui = startUiServer();
-server.on("request", (req, res) => ui.handleRequest(req, res));
+// Optional second server process on the same database, behind a round-robin "load balancer".
+let secondServer: ReturnType<typeof startUiServer> | null = null;
+let requestCount = 0;
+server.on("request", (req, res) => (secondServer && requestCount++ % 2 ? secondServer : ui).handleRequest(req, res));
 async function restartServer() {
   await ui.close();
   ui = startUiServer();
 }
 after(async () => {
+  await secondServer?.close();
   await ui.close();
   server.close();
   await gh.close();
@@ -417,23 +422,31 @@ test("rendered pictures survive a restart (stored in Postgres)", async () => {
   assert.match(c.body(), /alt="Deploys: 1"/);
 });
 
-test("if a restored UI doesn't match what's on GitHub, the click refreshes it instead of guessing", async () => {
+test("plain useState lasts one click: if the rebuilt UI's buttons differ, the click refreshes it instead of guessing", async () => {
   const c = await postComment("<TabsWithCounter />");
   await click(findButton(c.body(), "Switch tab").href);
-  assert.match(c.body(), /Tab B, count 0/);
-  const addLink = findButton(c.body(), "B only: add").href;
-  await restartServer();
+  assert.match(c.body(), /Tab B, count 0/, "within the click, plain state works");
   warnings.length = 0;
-  const res = await click(addLink);
+  const res = await click(findButton(c.body(), "B only: add").href);
   assert.equal(res.status, 302, "lands back on the page");
-  assert.match(c.body(), /Tab A, count 0/, "refreshed to the restored render; the click did not run");
+  assert.match(c.body(), /Tab A, count 0/, "refreshed to the rebuilt render; the click did not run");
   assert.ok(
     warnings.some((w) => w.includes("differs from")),
     `expected a warning, got: ${warnings.join("\n")}`,
   );
-  await click(findButton(c.body(), "Switch tab").href);
-  await click(findButton(c.body(), "B only: add").href);
-  assert.match(c.body(), /Tab B, count 1/, "and it works normally from there");
+});
+
+test("several server processes on one database: clicks spread across them are all counted, in order", async () => {
+  secondServer = startUiServer();
+  try {
+    const c = await postComment("<Counter />");
+    const href = findButton(c.body(), "Increment").href;
+    await Promise.all(Array.from({ length: 6 }, () => click(href)));
+    assert.match(c.body(), /Count: \*\*6\*\*/);
+  } finally {
+    await secondServer.close();
+    secondServer = null;
+  }
 });
 
 test("a click for a UI the database has never seen gets a 410", async () => {

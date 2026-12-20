@@ -10,7 +10,7 @@ import { createNodeMiddleware } from "@octokit/webhooks";
 import { createElement, type ComponentType } from "react";
 import { createMarkdownRoot, type MarkdownRoot } from "./markdownRenderer.ts";
 import type { RenderedImage, RenderedImages } from "./renderedImages.ts";
-import type { UiPlacement, UiStore } from "./uiStore.ts";
+import type { StoredUi, UiPlacement, UiStore } from "./uiStore.ts";
 import { SavedStateContext, type SavedStateBag } from "./savedState.ts";
 import { DataContext, DataCycle } from "./data.ts";
 import { UiErrorBoundary } from "./uiErrorBoundary.ts";
@@ -77,6 +77,8 @@ type MountedUi = Post & {
   renderMarkdown: () => Promise<string>;
   /** Runs a click handler in a new data cycle and waits until the UI has settled. */
   runCycle: (handler?: () => unknown) => Promise<void>;
+  /** Unmounts the React tree (runs effect cleanups). Every mount ends with this. */
+  unmount: () => Promise<void>;
   /** The UI's markdown as last written to GitHub (the inside of its region). */
   lastBody: string;
 };
@@ -97,8 +99,8 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
     webhooks: { secret: opts.webhookSecret },
     Octokit: opts.baseUrl ? Octokit.defaults({ baseUrl: opts.baseUrl }) : Octokit,
   });
-  // UIs live here while the process runs; the store has all of them, and restoreUi() brings one back on demand.
-  const mounted = new Map<string, MountedUi>();
+  // No UI stays in memory: each mount or click loads it from the store, renders it, writes and saves, then
+  // unmounts it. So any number of server processes can share one database, and a restart loses nothing.
   const { store } = opts;
   const componentEntry = (name: string) => {
     const entry = Object.hasOwn(opts.components, name) ? opts.components[name] : undefined;
@@ -184,7 +186,8 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
       );
       return root.markdown();
     }
-    return { root, renderMarkdown, saved, runCycle };
+    const unmount = () => root.render(null);
+    return { root, renderMarkdown, saved, runCycle, unmount };
   }
 
   const saveUi = (ui: MountedUi) =>
@@ -207,9 +210,11 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
   const postKey = (p: Post) =>
     `${p.owner}/${p.repo}:${p.placement.kind === "comment" ? `comment ${p.placement.commentId}` : `#${p.placement.issueNumber}`}`;
   const postQueues = new Map<string, Promise<unknown>>();
+  // An in-process queue (so waiting clicks don't each hold a database connection), then the store's lock (so other
+  // server processes wait too).
   function withPost<T>(post: Post, fn: () => Promise<T>): Promise<T> {
     const key = postKey(post);
-    const run = (postQueues.get(key) ?? Promise.resolve()).then(fn);
+    const run = (postQueues.get(key) ?? Promise.resolve()).then(() => store.withPostLock(key, fn));
     const settled = run.then(
       () => {},
       () => {},
@@ -277,7 +282,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
       return { region: errorRegion(tagText, `\`<${parsed.name} />\` needs write access to the repo to add.`) };
     }
     const uiId = newUiId();
-    const { root, renderMarkdown, saved, runCycle } = await mountUi(uiId, entry.component, parsed.props, {});
+    const { root, renderMarkdown, saved, runCycle, unmount } = await mountUi(uiId, entry.component, parsed.props, {});
     const markdown = await renderMarkdown();
     const ui: MountedUi = {
       ...post,
@@ -289,6 +294,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
       root,
       renderMarkdown,
       runCycle,
+      unmount,
       lastBody: markdown,
     };
     return { region: regionMarkdown(uiId, tagText, markdown), ui };
@@ -299,7 +305,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
     const todo: { start: number; end: number; tagText: string }[] = [];
     for (const r of findRegions(body)) {
       if (r.uiId !== ERROR_REGION_ID) {
-        const tag = mounted.get(r.uiId)?.tag ?? (await store.loadUi(r.uiId))?.tag;
+        const tag = (await store.loadUi(r.uiId))?.tag;
         if (tag === undefined || tag === r.tagText) continue;
       }
       todo.push({ start: r.start, end: r.end, tagText: r.tagText });
@@ -331,13 +337,16 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
         todo.map((t, i) => ({ start: t.start, end: t.end, text: results[i].region })),
       );
       if (next === body) return;
-      await writePost(octokit, post, next);
-      for (const { ui } of results)
-        if (ui) {
-          mounted.set(ui.uiId, ui);
-          await saveUi(ui);
-          log.info(`[gh-ui] mounted ${ui.tag} as ui ${ui.uiId} in the ${ui.placement.kind} of ${ui.pageUrl}`);
-        }
+      try {
+        await writePost(octokit, post, next);
+        for (const { ui } of results)
+          if (ui) {
+            await saveUi(ui);
+            log.info(`[gh-ui] mounted ${ui.tag} as ui ${ui.uiId} in the ${ui.placement.kind} of ${ui.pageUrl}`);
+          }
+      } finally {
+        for (const { ui } of results) await ui?.unmount();
+      }
     });
   }
 
@@ -384,65 +393,70 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
   );
   app.webhooks.onError((e) => log.error("[gh-ui] webhook handler failed", e));
 
-  // After a restart: rebuild a UI from the store. Its React tree is re-rendered from the saved state; if that doesn't
-  // reproduce what's on GitHub exactly (some plain useState was lost), click links may now point at different
-  // buttons, so `stale` tells the caller to refresh the UI rather than run the click.
-  const restoring = new Map<string, Promise<{ ui: MountedUi; stale: boolean } | null>>();
-  function restoreUi(uiId: string) {
-    let job = restoring.get(uiId);
-    if (!job) {
-      job = (async () => {
-        const stored = await store.loadUi(uiId);
-        if (!stored) return null;
-        const entry = componentEntry(stored.component);
-        if (!entry) {
-          log.error(`[gh-ui] ui ${uiId} is <${stored.component} />, which this server no longer has`);
-          return null;
-        }
-        const { root, renderMarkdown, saved, runCycle } = await mountUi(
-          uiId,
-          entry.component,
-          stored.props,
-          stored.state,
-        );
-        const ui: MountedUi = { ...stored, root, renderMarkdown, saved, runCycle, lastBody: stored.body };
-        const markdown = await renderMarkdown();
-        mounted.set(uiId, ui);
-        log.info(`[gh-ui] restored ui ${uiId} (${stored.tag}) from the store`);
-        // Compare the buttons (id + label), not the whole markdown: data the UI loads may have changed since,
-        // which is fine; what matters is that every click link still means the same button.
-        return { ui, stale: buttonSignature(markdown) !== buttonSignature(stored.body) };
-      })().finally(() => restoring.delete(uiId));
-      restoring.set(uiId, job);
-    }
-    return job;
+  /**
+   * Rebuild a UI from the store and render it. Its React tree is re-rendered from the saved state; if its buttons
+   * don't match the ones on GitHub (some state that decides which buttons show isn't in useSavedState), click links
+   * may point at different buttons, so `stale` tells the caller to refresh the UI rather than run the click.
+   */
+  async function loadUi(uiId: string): Promise<{ ui: MountedUi; stale: boolean } | "unknown" | "no component"> {
+    const stored = await store.loadUi(uiId);
+    if (!stored) return "unknown";
+    const entry = componentEntry(stored.component);
+    if (!entry) return "no component";
+    const mountedParts = await mountUi(uiId, entry.component, stored.props, stored.state);
+    const ui: MountedUi = { ...stored, ...mountedParts, lastBody: stored.body };
+    // Compare the buttons (id + label), not the whole markdown: data the UI loads may have changed since, which is
+    // fine; what matters is that every click link still means the same button.
+    const markdown = await ui.renderMarkdown();
+    return { ui, stale: buttonSignature(markdown) !== buttonSignature(stored.body) };
   }
 
-  /** Runs inside the post's queue. */
-  async function handleButtonClick(ui: MountedUi, elementId: string, value: string) {
-    const octokit = await app.getInstallationOctokit(ui.installationId);
-    // Check the UI is still in the post before running anything: its author may have deleted it.
-    if (!findRegions(await readPost(octokit, ui)).some((r) => r.uiId === ui.uiId)) return "removed" as const;
-    const button = ui.root.buttons().get(elementId);
-    if (!button) {
-      log.warn(`[gh-ui] ui ${ui.uiId}: click on ${elementId}, which is no longer rendered (stale page) — ignored`);
-      return;
+  type ClickResult = { kind: "ran"; writeMs?: number } | { kind: "refreshed" } | { kind: "removed" } | { kind: "gone" };
+  /** Runs inside the post's lock: load the UI, check it, run the handler, write, save, unmount. */
+  async function runClick(uiId: string, elementId: string, value: string): Promise<ClickResult> {
+    const loaded = await loadUi(uiId);
+    if (loaded === "unknown") return { kind: "gone" };
+    if (loaded === "no component") {
+      log.error(`[gh-ui] ui ${uiId}'s component isn't registered on this server any more`);
+      return { kind: "gone" };
     }
-    log.info(
-      `[gh-ui] ui ${ui.uiId}: ${button.kind} "${button.label}" clicked${button.kind === "toggle" ? ` -> ${value}` : ""}`,
-    );
-    if (button.kind === "toggle") await ui.runCycle(() => button.onChange!(value === "1"));
-    else await ui.runCycle(() => button.onClick!());
-    const markdown = await ui.renderMarkdown();
-    let writeMs: number | undefined;
-    if (markdown !== ui.lastBody) {
-      const tWrite = performance.now();
-      if (!(await writeRegion(octokit, ui, markdown))) return "removed" as const;
-      writeMs = Math.round(performance.now() - tWrite);
+    const { ui, stale } = loaded;
+    try {
+      const octokit = await app.getInstallationOctokit(ui.installationId);
+      // Check the UI is still in the post before running anything: its author may have deleted it.
+      if (!findRegions(await readPost(octokit, ui)).some((r) => r.uiId === ui.uiId)) return { kind: "removed" };
+      if (stale) {
+        log.warn(
+          `[gh-ui] ui ${uiId}: the rebuilt render differs from the markdown on GitHub (some state isn't in useSavedState), ` +
+            `so the click on ${elementId} was not run; refreshing the UI instead`,
+        );
+        if (!(await writeRegion(octokit, ui, await ui.renderMarkdown()))) return { kind: "removed" };
+        await saveUi(ui);
+        return { kind: "refreshed" };
+      }
+      const button = ui.root.buttons().get(elementId);
+      if (!button) {
+        log.warn(`[gh-ui] ui ${uiId}: click on ${elementId}, which isn't rendered (stale page) — ignored`);
+        return { kind: "refreshed" };
+      }
+      log.info(
+        `[gh-ui] ui ${uiId}: ${button.kind} "${button.label}" clicked${button.kind === "toggle" ? ` -> ${value}` : ""}`,
+      );
+      if (button.kind === "toggle") await ui.runCycle(() => button.onChange!(value === "1"));
+      else await ui.runCycle(() => button.onClick!());
+      const markdown = await ui.renderMarkdown();
+      let writeMs: number | undefined;
+      if (markdown !== ui.lastBody) {
+        const tWrite = performance.now();
+        if (!(await writeRegion(octokit, ui, markdown))) return { kind: "removed" };
+        writeMs = Math.round(performance.now() - tWrite);
+      }
+      // Saved even when the markdown didn't change: saved state can change without being visible.
+      await saveUi(ui);
+      return { kind: "ran", writeMs };
+    } finally {
+      await ui.unmount();
     }
-    // Saved even when the markdown didn't change: saved state can change without being visible.
-    await saveUi(ui);
-    return writeMs;
   }
 
   const webhookMiddleware = createNodeMiddleware(app.webhooks, { path: "/api/github/webhooks" });
@@ -476,53 +490,32 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
         log.warn(`[gh-ui] rejected click with bad signature: ${url.search}`);
         return sendText(res, 403, "gh-ui: invalid click link");
       }
-      let ui = mounted.get(click.uiId);
-      if (!ui) {
-        const restored = await restoreUi(click.uiId);
-        if (!restored) {
-          log.error(`[gh-ui] click for ui ${click.uiId}, which isn't in the store`);
-          return sendText(res, 410, "gh-ui: this UI no longer exists on the server.");
-        }
-        ui = restored.ui;
-        if (restored.stale) {
-          log.warn(
-            `[gh-ui] ui ${ui.uiId}: restored render differs from the markdown on GitHub (some state isn't in useSavedState), ` +
-              `so the click on ${click.elementId} was not run; refreshing the UI instead`,
-          );
-          const staleUi = ui;
-          try {
-            const ok = await withPost(staleUi, async () => {
-              const octokit = await app.getInstallationOctokit(staleUi.installationId);
-              const fine = await writeRegion(octokit, staleUi, await staleUi.renderMarkdown());
-              if (fine) await saveUi(staleUi);
-              return fine;
-            });
-            if (!ok) return sendText(res, 410, removedText);
-          } catch (e) {
-            log.error(`[gh-ui] ui ${ui.uiId}: refreshing after restore failed`, e);
-            return sendText(res, 500, "gh-ui: refreshing this UI failed on the server, see server logs.");
-          }
-          return redirectBack(res, ui, click.elementId);
-        }
+      // Where the UI lives decides which post to lock; its state is read again inside the lock.
+      const stored = await store.loadUi(click.uiId);
+      if (!stored) {
+        log.error(`[gh-ui] click for ui ${click.uiId}, which isn't in the store`);
+        return sendText(res, 410, "gh-ui: this UI no longer exists on the server.");
       }
-      const mountedUi = ui;
       const tClick = performance.now();
-      let result: Awaited<ReturnType<typeof handleButtonClick>>;
+      let result: ClickResult;
       try {
-        result = await withPost(mountedUi, () => handleButtonClick(mountedUi, click.elementId, click.value));
+        result = await withPost(stored, () => runClick(click.uiId, click.elementId, click.value));
       } catch (e) {
-        log.error(`[gh-ui] ui ${ui.uiId}: click handler failed`, e);
+        log.error(`[gh-ui] ui ${click.uiId}: click handler failed`, e);
         return sendText(res, 500, "gh-ui: the click failed on the server, see server logs.");
       }
-      if (result === "removed") {
-        log.warn(`[gh-ui] ui ${ui.uiId}: clicked, but its region is gone from ${ui.pageUrl} (removed by its author)`);
-        mounted.delete(ui.uiId);
+      if (result.kind === "gone") return sendText(res, 410, "gh-ui: this UI no longer exists on the server.");
+      if (result.kind === "removed") {
+        log.warn(
+          `[gh-ui] ui ${click.uiId}: clicked, but its region is gone from ${stored.pageUrl} (removed by its author)`,
+        );
         return sendText(res, 410, removedText);
       }
-      log.info(
-        `[gh-ui] ui ${ui.uiId}: click handled in ${Math.round(performance.now() - tClick)}ms (GitHub write ${result ?? "skipped"}ms)`,
-      );
-      return redirectBack(res, ui, click.elementId);
+      if (result.kind === "ran")
+        log.info(
+          `[gh-ui] ui ${click.uiId}: click handled in ${Math.round(performance.now() - tClick)}ms (GitHub write ${result.writeMs ?? "skipped"}ms)`,
+        );
+      return redirectBack(res, stored, click.elementId);
     }
     return webhookMiddleware(req, res);
   }
@@ -531,7 +524,7 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
   // Scrolling: GitHub's issue page ignores native #fragment scrolling, shows the top of the page, then smooth-scrolls
   // to the fragment after load. Descriptions are at the top, so they get no fragment and never move. Comments land
   // on the clicked button's own anchor ("#issuecomment-…" overshoots and snaps back).
-  function redirectBack(res: http.ServerResponse, ui: MountedUi, elementId: string) {
+  function redirectBack(res: http.ServerResponse, ui: StoredUi, elementId: string) {
     const back = new URL(ui.pageUrl);
     back.searchParams.set("gh-ui", crypto.randomBytes(6).toString("hex"));
     back.hash = ui.placement.kind === "comment" ? linkButtonFragment(ui.uiId, elementId) : "";
@@ -541,7 +534,6 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
 
   return {
     app,
-    mounted,
     handleRequest,
     /** Stops Chromium and closes the store. In-flight clicks should be done first. */
     async close() {

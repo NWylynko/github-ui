@@ -1028,7 +1028,7 @@ createGithubUiServer({
 | `Button` | A clickable button image. `variant`: `default` · `primary` · `danger`. `minWidth` for equal-width grid cells. |
 | `Toggle` | An on/off switch. Controlled: `checked` + `onChange(next)`. |
 | `useData(key, loader)` | Load data while rendering, like an async server component: `const deploys = useData(["deploys", env], () => api.list(env))`. Returns the value directly; the post never shows a loading state. Loaded fresh when the UI is added and on every click; the same key loads once per click. A failing or slow (10s) loader shows a warning in its place. |
-| `useSavedState(key, initial)` | Like `useState`, but saved in Postgres after every click, so the UI survives restarts and deploys. `key` must be unique in the UI; values must be JSON. Plain `useState` still works for throwaway state. |
+| `useSavedState(key, initial)` | Like `useState`, but saved in Postgres after every click. `key` must be unique in the UI; values must be JSON. UIs aren't kept in memory between clicks, so plain `useState` only lasts for the click that set it: use `useSavedState` for anything that should stick. |
 | `Row` | A line of buttons. Consecutive `Row`s stack tightly, so they can form a grid or a vertical list. |
 | `Text`, `Heading`, `Markdown` | Plain markdown, so bold, tables, code blocks and emoji all work. |
 | `Details` | A collapsible `<details>` section. |
@@ -1112,6 +1112,5 @@ To add your own UI, write a component and register it in [`examples/index.ts`](e
 - **Each click is a page load:** about 1.5–2s from click to the updated page. Most of that is GitHub: reading the post, then saving the edit.
 - **Edits can race clicks:** the app re-reads the post right before each write, but if the author saves an edit in that split second, one of the two can be lost.
 - **Clicks are anonymous:** anyone who can see the UI can click it. Links are signed, so nobody can forge a click for a button that wasn't rendered.
-- **Restarts and deploys are safe:** every UI, its `useSavedState` values and its pictures are saved in Postgres. The first click after a restart reloads the UI from the database. State kept in plain `useState` is lost on restart; if that changes what the UI shows, the click doesn't run and the UI is refreshed instead, so a click never lands on the wrong button.
-- **One server process at a time:** clicks on a UI are queued in memory, so running several copies behind a load balancer could interleave them.
+- **Restarts, deploys and several servers are fine:** no UI is kept in memory. Every click loads the UI from Postgres, runs, writes and saves, while holding a database lock on its post, so you can run as many server processes as you like behind a load balancer. If a rebuilt UI's buttons don't match the ones on GitHub (state that decides which buttons show was kept in plain `useState`), the click doesn't run and the UI is refreshed instead, so a click never lands on the wrong button.
 - **GitHub mobile app (iOS):** UIs display properly in the app, but tapping a button opens github.com in a browser, where the click works.
