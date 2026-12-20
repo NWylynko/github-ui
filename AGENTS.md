@@ -12,6 +12,8 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 - `src/components.tsx`: public components. Element ids come from `useId()`, sanitised.
 - `src/linkButtons.ts`: SVG drawing (estimated text width, Primer-ish palette), content-addressed image URLs, HMAC-signed click URLs (`u` ui id, `e` element, `v` value, `s` sig), and the link HTML. The link HTML must stay on one line.
 - `src/githubUiServer.ts`: `/gh-ui <app>` webhook mounts a UI under a random `uiId`. `handleRequest` routes `/gh-ui/button.svg`, `/gh-ui/click` (serialised per UI, then a 302 to the comment's `html_url`), and webhooks.
+- `dev/browser/measureClickJump.js`: run with the browser MCP `browser_run_code_unsafe` (`filename`) while an issue is open. It logs every frame's scroll and button position after a click. Prettier-ignored, because the tool rejects a trailing `;`.
+- `dev/expireUiComment.ts` (`npm run expire-comment -- <appId> <key> <owner/repo> <commentId>`): marks a comment UI orphaned by a restart as expired.
 - `dev/fakeGithub.ts`: fake GitHub REST API. `dev/preview.tsx`: local clickable preview, rendered through GitHub's real markdown API, with camo URLs decoded back to localhost.
 - `test/e2e.test.tsx`: signed webhooks plus real HTTP clicks against the server and the fake GitHub.
 
@@ -42,6 +44,14 @@ React library + GitHub App server for interactive UIs in GitHub comments. GitHub
 - 8/8 chained clicks landed on the correct new state. Click to updated page took 1.4–1.7s.
 - GitHub edge-caches issue HTML for logged-out visitors, keyed by URL, for several seconds (up to ~20s observed). The cache varies on browser headers, so plain curl doesn't hit it. The fix is a unique `?gh-ui=<nonce>` on every redirect back.
 - GitHub's issue page swaps the comment DOM once, about 0.5s after load (when its scripts take over), then stays stable. In Playwright, wait about 1.5s after landing before clicking, otherwise the click hits a detached node. `page.goto` to the same URL with only the `#fragment` changed does not reload.
+
+### Scrolling and smoothness (measured with `dev/browser/measureClickJump.js`)
+
+- GitHub's issue page sets `history.scrollRestoration = "manual"` and handles every `#fragment` itself. It shows the top of the page for about 0.9s, then smooth-scrolls to the fragment. Native fragment scrolling and `:~:text=` text fragments are overridden (a text fragment even gets scrolled back to the top).
+- `#issuecomment-…` overshoots by about 50px and snaps back. The clicked button's own anchor lands cleanly, but still flashes the top and then slides.
+- Description UIs (issue/PR body, no fragment) don't move at all: the button stayed at the same spot over 3 clicks.
+- Per click, the server spends 550–750ms, nearly all of it in GitHub's PATCH. Click to new page is about 1.4–1.5s.
+- `PATCH /repos/{o}/{r}/issues/{n}` logs an octokit deprecation warning for the current API version (removal scheduled for 2028-03-10).
 
 ## Unverified on real GitHub
 

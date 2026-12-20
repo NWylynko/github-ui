@@ -1,14 +1,12 @@
 // Run with the browser MCP tool (browser_run_code_unsafe, filename=...). Measures how much the page "jumps" when a
 // gh-ui link button is clicked on github.com: where the clicked button was on screen before the click, and
 // every animation frame of the landed page (scrollY + the button's on-screen top) for 4s after navigation.
-// Edit CONFIG below before running.
+// Navigate the browser to the issue/PR first; tweak CONFIG below if needed.
 async (page) => {
-  const CONFIG = {
-    issueUrl: "https://github.com/NWylynko/github-ui/issues/1",
-    label: "Increment",
-    scrollButtonToY: 600,
-    clicks: 3,
-  };
+  // Measures the issue/PR the browser currently has open (navigate there first).
+  const issueUrl = page.url().split(/[?#]/)[0];
+  if (!/^https:\/\/github\.com\/[^/]+\/[^/]+\/(issues|pull)\/\d+$/.test(issueUrl)) throw new Error(`open a GitHub issue/PR first, got ${page.url()}`);
+  const CONFIG = { issueUrl, label: "Increment", scrollButtonToY: 600, clicks: 3 };
   await page.context().addInitScript(() => {
     if (!location.hostname.endsWith("github.com")) return;
     const samples = (window.__ghUiSamples = []);

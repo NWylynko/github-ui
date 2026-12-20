@@ -43,10 +43,12 @@ This uses a fake GitHub and the real server. The comment is rendered by GitHub's
 1. Create a GitHub App:
    - Webhook URL: `https://<host>/api/github/webhooks`, plus a webhook secret.
    - Permissions: **Issues: read & write**, and **Pull requests: read & write** if you want it on PRs.
-   - Events: subscribe to **Issue comment**.
+   - Events: subscribe to **Issue comment**, **Issues** and **Pull request**.
    - Download a private key and install the app on a repo.
 2. `GITHUB_APP_ID=… GITHUB_APP_PRIVATE_KEY_PATH=./key.pem GITHUB_WEBHOOK_SECRET=… PUBLIC_URL=https://<host> npm run dev`
-3. Comment `/gh-ui counter` on an issue.
+3. Either:
+   - **Open an issue or PR whose whole description is `/gh-ui counter`**. The bot replaces the description with the UI. This is the smoothest option: the UI sits at the top of the page, so clicks never scroll.
+   - **Comment `/gh-ui counter`** on an issue or PR. The bot replies with the UI. After each click, GitHub shows the top of the page for a moment and then smooth-scrolls down to the button.
 
 `PUBLIC_URL` must be reachable from the internet. GitHub's image proxy (camo) fetches the button SVGs from it, and users' browsers open the click links on it.
 

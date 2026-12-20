@@ -132,3 +132,40 @@ test("concurrent clicks are serialized and none are lost", async () => {
   await Promise.all([click(href), click(href)]);
   assert.match(body(), /Count: \*\*4!!!\*\*/);
 });
+
+// A UI in the issue/PR description sits at the top of the page, so landing back needs no scrolling at all
+// (GitHub's issue page smooth-scrolls to any #fragment after load, which is what makes comment UIs jump).
+test("an issue opened with just a slash command becomes a UI in its description", async () => {
+  gh.issues.set("octo/demo#8", { body: "/gh-ui counter" });
+  const issue = { number: 8, body: "/gh-ui counter", html_url: "https://github.com/octo/demo/issues/8" };
+  await sendWebhook("issues", { action: "opened", sender: human, issue });
+  const issueBody = () => gh.issues.get("octo/demo#8")!.body;
+  assert.match(issueBody(), /Count: \*\*0\*\*/);
+  const res = await click(findButton(issueBody(), "Increment").href);
+  assert.equal(res.status, 302);
+  const back = new URL(res.location!);
+  assert.equal(back.origin + back.pathname, issue.html_url);
+  assert.equal(back.hash, "", "no fragment: the page should not scroll");
+  assert.match(back.searchParams.get("gh-ui") ?? "", /^\w{8,}$/);
+  assert.match(issueBody(), /Count: \*\*1\*\*/);
+});
+
+test("pull requests work the same way", async () => {
+  gh.issues.set("octo/demo#9", { body: "/gh-ui counter" });
+  const pull_request = { number: 9, body: "/gh-ui counter", html_url: "https://github.com/octo/demo/pull/9" };
+  await sendWebhook("pull_request", { action: "opened", sender: human, pull_request, number: 9 });
+  const prBody = () => gh.issues.get("octo/demo#9")!.body;
+  await click(findButton(prBody(), "Increment").href);
+  assert.match(prBody(), /Count: \*\*1\*\*/);
+});
+
+test("an issue whose description isn't a slash command is left alone", async () => {
+  const before = gh.writes.length;
+  gh.issues.set("octo/demo#10", { body: "please fix /gh-ui counter thing" });
+  await sendWebhook("issues", {
+    action: "opened",
+    sender: human,
+    issue: { number: 10, body: "please fix /gh-ui counter thing", html_url: "https://github.com/octo/demo/issues/10" },
+  });
+  assert.equal(gh.writes.length, before);
+});

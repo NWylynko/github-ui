@@ -1,4 +1,4 @@
-// Fake GitHub REST API: just enough endpoints for a GitHub App to post/edit issue comments.
+// Fake GitHub REST API: just enough endpoints for a GitHub App to post/edit issue comments and issue/PR bodies.
 import http from "node:http";
 import crypto from "node:crypto";
 export type FakeComment = { id: number; body: string; issue: number; owner: string; repo: string; html_url: string };
@@ -8,6 +8,8 @@ export async function startFakeGithub(
     `https://github.com/${o}/${r}/issues/${issue}#issuecomment-${id}`,
 ) {
   const comments = new Map<number, FakeComment>();
+  // Issue and PR bodies, keyed "owner/repo#number" (PRs are issues for body edits, like on GitHub).
+  const issues = new Map<string, { body: string }>();
   let nextId = 1000;
   const writes: string[] = [];
   const server = http.createServer(async (req, res) => {
@@ -30,6 +32,14 @@ export async function startFakeGithub(
       writes.push(`create ${c.id}`);
       return send(201, c);
     }
+    if (req.method === "PATCH" && (m = url.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)$/))) {
+      const key = `${m[1]}/${m[2]}#${m[3]}`;
+      const issue = issues.get(key);
+      if (!issue) return send(404, { message: "Not Found" });
+      issue.body = body.body;
+      writes.push(`update issue ${key}`);
+      return send(200, { number: +m[3], body: issue.body });
+    }
     if (req.method === "PATCH" && (m = url.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/issues\/comments\/(\d+)$/))) {
       const c = comments.get(+m[3]);
       if (!c) return send(404, { message: "Not Found" });
@@ -41,7 +51,7 @@ export async function startFakeGithub(
   });
   await new Promise<void>((r) => server.listen(0, r));
   const baseUrl = `http://localhost:${(server.address() as any).port}`;
-  return { baseUrl, comments, writes, close: () => new Promise((r) => server.close(r)) };
+  return { baseUrl, comments, issues, writes, close: () => new Promise((r) => server.close(r)) };
 }
 export function makePrivateKey() {
   return crypto

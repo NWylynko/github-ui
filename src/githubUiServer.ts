@@ -28,6 +28,8 @@ export type GithubUiServerOptions = {
   command?: string;
   log?: Pick<Console, "info" | "warn" | "error">;
 };
+/** Where a UI lives. Descriptions sit at the top of the page, so clicking them needs no scrolling. */
+type UiPlacement = { kind: "comment"; commentId: number } | { kind: "description"; issueNumber: number };
 type MountedUi = {
   uiId: string;
   root: MarkdownRoot;
@@ -35,8 +37,8 @@ type MountedUi = {
   owner: string;
   repo: string;
   installationId: number;
-  commentId: number;
-  commentUrl: string;
+  placement: UiPlacement;
+  pageUrl: string;
   queue: Promise<void>;
 };
 
@@ -72,33 +74,82 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
     return root;
   }
 
-  app.webhooks.on("issue_comment.created", async ({ octokit, payload }) => {
-    const [cmd, name] = payload.comment.body.trim().split(/\s+/);
-    if (cmd !== command) return;
+  /** "/gh-ui <app>" (the whole text) -> the app component, or null if the text isn't a command for us. */
+  function parseUiCommand(text: string | null | undefined) {
+    const [cmd, name, ...rest] = (text ?? "").trim().split(/\s+/);
+    if (cmd !== command || rest.length) return null;
     const Component = opts.apps[name];
     if (!Component) {
       log.warn(`[gh-ui] ${command}: unknown app "${name}", known: ${Object.keys(opts.apps).join(", ")}`);
-      return;
+      return null;
     }
-    const uiId = crypto.randomBytes(9).toString("base64url");
-    const root = mountUi(uiId, Component);
+    return { name, Component };
+  }
+  function registerUi(ui: Omit<MountedUi, "queue">, name: string) {
+    mounted.set(ui.uiId, { ...ui, queue: Promise.resolve() });
+    log.info(`[gh-ui] mounted "${name}" as ui ${ui.uiId} in the ${ui.placement.kind} of ${ui.pageUrl}`);
+  }
+  const newUiId = () => crypto.randomBytes(9).toString("base64url");
+
+  // A comment that is just "/gh-ui <app>" gets a reply comment holding the UI.
+  app.webhooks.on("issue_comment.created", async ({ octokit, payload }) => {
+    const found = parseUiCommand(payload.comment.body);
+    if (!found) return;
+    const uiId = newUiId();
+    const root = mountUi(uiId, found.Component);
     const owner = payload.repository.owner.login,
       repo = payload.repository.name;
     const body = root.markdown();
     const { data } = await octokit.rest.issues.createComment({ owner, repo, issue_number: payload.issue.number, body });
-    mounted.set(uiId, {
-      uiId,
-      root,
-      lastBody: body,
-      owner,
-      repo,
-      installationId: payload.installation!.id,
-      commentId: Number(data.id),
-      commentUrl: data.html_url,
-      queue: Promise.resolve(),
-    });
-    log.info(`[gh-ui] mounted "${name}" as ui ${uiId} on ${data.html_url}`);
+    registerUi(
+      {
+        uiId,
+        root,
+        lastBody: body,
+        owner,
+        repo,
+        installationId: payload.installation!.id,
+        placement: { kind: "comment", commentId: Number(data.id) },
+        pageUrl: data.html_url,
+      },
+      found.name,
+    );
   });
+
+  // An issue or PR opened with a description that is just "/gh-ui <app>" has its description replaced by the UI.
+  async function mountInDescription(
+    octokit: Octokit,
+    payload: { repository: { owner: { login: string }; name: string }; installation?: { id: number } },
+    target: { number: number; body?: string | null; html_url: string },
+  ) {
+    const found = parseUiCommand(target.body);
+    if (!found) return;
+    const uiId = newUiId();
+    const root = mountUi(uiId, found.Component);
+    const owner = payload.repository.owner.login,
+      repo = payload.repository.name;
+    const body = root.markdown();
+    await octokit.rest.issues.update({ owner, repo, issue_number: target.number, body });
+    registerUi(
+      {
+        uiId,
+        root,
+        lastBody: body,
+        owner,
+        repo,
+        installationId: payload.installation!.id,
+        placement: { kind: "description", issueNumber: target.number },
+        pageUrl: target.html_url,
+      },
+      found.name,
+    );
+  }
+  app.webhooks.on("issues.opened", ({ octokit, payload }) =>
+    mountInDescription(octokit as Octokit, payload, payload.issue),
+  );
+  app.webhooks.on("pull_request.opened", ({ octokit, payload }) =>
+    mountInDescription(octokit as Octokit, payload, payload.pull_request),
+  );
   app.webhooks.onError((e) => log.error("[gh-ui] webhook handler failed", e));
 
   async function handleButtonClick(ui: MountedUi, elementId: string, value: string) {
@@ -115,8 +166,23 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
     const body = ui.root.markdown();
     if (body === ui.lastBody) return;
     const octokit = await app.getInstallationOctokit(ui.installationId);
-    await octokit.rest.issues.updateComment({ owner: ui.owner, repo: ui.repo, comment_id: ui.commentId, body });
+    const tWrite = performance.now();
+    if (ui.placement.kind === "comment")
+      await octokit.rest.issues.updateComment({
+        owner: ui.owner,
+        repo: ui.repo,
+        comment_id: ui.placement.commentId,
+        body,
+      });
+    else
+      await octokit.rest.issues.update({
+        owner: ui.owner,
+        repo: ui.repo,
+        issue_number: ui.placement.issueNumber,
+        body,
+      });
     ui.lastBody = body;
+    return Math.round(performance.now() - tWrite);
   }
 
   const webhookMiddleware = createNodeMiddleware(app.webhooks, { path: "/api/github/webhooks" });
@@ -145,21 +211,30 @@ export function createGithubUiServer(opts: GithubUiServerOptions) {
         return sendText(res, 410, "gh-ui: this UI is no longer running on the server (it was probably restarted).");
       }
       // Serialize per UI so concurrent clicks can't overwrite each other's comment edits.
+      const tClick = performance.now();
       const run = ui.queue.then(() => handleButtonClick(ui, click.elementId, click.value));
-      ui.queue = run.catch(() => {});
+      ui.queue = run.then(
+        () => {},
+        () => {},
+      );
+      let writeMs: number | undefined;
       try {
-        await run;
+        writeMs = await run;
       } catch (e) {
         log.error(`[gh-ui] ui ${ui.uiId}: click handler failed`, e);
         return sendText(res, 500, "gh-ui: the click failed on the server, see server logs.");
       }
+      log.info(
+        `[gh-ui] ui ${ui.uiId}: click handled in ${Math.round(performance.now() - tClick)}ms (GitHub write ${writeMs ?? "skipped"}ms)`,
+      );
       // GitHub edge-caches issue pages for logged-out visitors (keyed by URL) for several seconds, which would show
-      // the pre-click state, so add a unique, ignored query param. Land on the clicked button's own anchor: it's in
-      // the server-rendered HTML, so the browser jumps there while parsing. "#issuecomment-…" is only handled by
-      // GitHub's JS after load (page shows the top, then smooth-scrolls, then corrects).
-      const back = new URL(ui.commentUrl);
+      // the pre-click state, so add a unique, ignored query param.
+      // Scrolling: GitHub's issue page ignores native #fragment scrolling, shows the top of the page, then smooth-scrolls
+      // to the fragment after load. Descriptions are at the top, so they get no fragment and never move. Comments land
+      // on the clicked button's own anchor ("#issuecomment-…" overshoots and snaps back).
+      const back = new URL(ui.pageUrl);
       back.searchParams.set("gh-ui", crypto.randomBytes(6).toString("hex"));
-      back.hash = linkButtonFragment(ui.uiId, click.elementId);
+      back.hash = ui.placement.kind === "comment" ? linkButtonFragment(ui.uiId, click.elementId) : "";
       res.writeHead(302, { location: back.toString(), "cache-control": "no-store" });
       return res.end();
     }
