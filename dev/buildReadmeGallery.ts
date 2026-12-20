@@ -104,11 +104,12 @@ const themedShot = (name: string, width: number) => `<a href="#${GALLERY[name].t
   <source media="(prefers-color-scheme: dark)" srcset="docs/examples/${name}-dark.png">
   <img alt="${GALLERY[name].title}, rendered in a GitHub issue" src="docs/examples/${name}-light.png" width="${width}">
 </picture></a>`;
-const showcase = `${themedShot(SHOWCASE[0], 640)}
+// <p> makes this an HTML block: a line starting with a bare <a> is inline, and markdown splits the <picture> apart.
+const showcase = `<p>${themedShot(SHOWCASE[0], 640)}</p>
 
 <table><tr>
-<td>${themedShot(SHOWCASE[1], 400)}</td>
-<td>${themedShot(SHOWCASE[2], 400)}</td>
+<td valign="top" width="50%">${themedShot(SHOWCASE[1], 400)}</td>
+<td valign="top" width="50%">${themedShot(SHOWCASE[2], 400)}</td>
 </tr></table>
 
 Each of these is a plain React component using [shadcn/ui](https://ui.shadcn.com), Tailwind and lucide icons, as GitHub renders it, buttons and all. Click a screenshot for its code, or see [how it works](#bring-your-own-ui-library-shadcn-tailwind-).`;
