@@ -4,7 +4,8 @@
   "scripts": {
     "test": "node --import tsx --test test/*.test.tsx",
     "typecheck": "tsc",
-    "dev": "node --import tsx --watch examples/server.tsx"
+    "dev": "node --import tsx --watch examples/server.tsx",
+    "preview": "node --import tsx dev/preview.tsx"
   },
   "repository": {
     "type": "git",

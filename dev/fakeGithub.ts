@@ -1,8 +1,12 @@
 // Fake GitHub REST API: just enough endpoints for a GitHub App to post/edit issue comments.
 import http from "node:http";
 import crypto from "node:crypto";
-export type FakeComment = { id: number; body: string; issue: number; owner: string; repo: string };
-export async function startFakeGithub() {
+export type FakeComment = { id: number; body: string; issue: number; owner: string; repo: string; html_url: string };
+/** commentHtmlUrl lets the preview tool send click redirects back to its own page instead of github.com. */
+export async function startFakeGithub(
+  commentHtmlUrl = (o: string, r: string, issue: string, id: number) =>
+    `https://github.com/${o}/${r}/issues/${issue}#issuecomment-${id}`,
+) {
   const comments = new Map<number, FakeComment>();
   let nextId = 1000;
   const writes: string[] = [];
@@ -19,7 +23,9 @@ export async function startFakeGithub() {
     if (req.method === "POST" && (m = url.pathname.match(/^\/app\/installations\/(\d+)\/access_tokens$/)))
       return send(201, { token: "ghs_fake", expires_at: new Date(Date.now() + 36e5).toISOString() });
     if (req.method === "POST" && (m = url.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/comments$/))) {
-      const c = { id: nextId++, body: body.body, issue: +m[3], owner: m[1], repo: m[2] };
+      const id = nextId++;
+      const html_url = commentHtmlUrl(m[1], m[2], m[3], id);
+      const c = { id, body: body.body, issue: +m[3], owner: m[1], repo: m[2], html_url };
       comments.set(c.id, c);
       writes.push(`create ${c.id}`);
       return send(201, c);

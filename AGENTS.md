@@ -4,30 +4,32 @@ keep this file up to date
 
 ## What this is
 
-React library + GitHub App server for interactive UIs in GitHub comments. Checkbox task lists are the only input; toggling one edits the comment and fires `issue_comment.edited`.
+React library + GitHub App server for interactive UIs in GitHub comments. GitHub sanitises CSS, `<button>` and `<input>` away (verified with the markdown API), so every input is a link that wraps a themed `<picture>` of a server-rendered SVG.
 
 ## Layout
 
-- `src/markdownRenderer.ts`: custom react-reconciler that renders host elements (`gh-md`, `gh-checkbox`, `gh-details`) to GFM. `act()` flushes state updates after handlers run.
-- `src/components.tsx`: public components. Checkbox ids come from `useId()`, sanitised, and are embedded as `<!-- gh-ui:<id> -->`.
-- `src/checkboxDiff.ts`: diffs `changes.body.from` against the new body to find the flipped checkboxes.
-- `src/githubUiServer.ts`: octokit `App` webhooks. `/gh-ui <app>` mounts a UI, edits dispatch events, and writes are serialised per comment (`queue`). Our own echo edits are skipped by comparing against `lastBody`.
-- `examples/`: counter app plus the runnable `server.tsx`.
-- `test/fakeGithub.ts`: fake GitHub REST API (installation tokens, create/update comment). E2E tests send signed webhooks to the real server.
+- `src/markdownRenderer.ts`: custom react-reconciler that renders host elements (`gh-md`, `gh-button`, `gh-details`) to GFM. `gh-button` is serialised through a `renderButton` callback, so the renderer doesn't know about URLs. `act()` flushes state updates after handlers run.
+- `src/components.tsx`: public components. Element ids come from `useId()`, sanitised.
+- `src/linkButtons.ts`: SVG drawing (estimated text width, Primer-ish palette), content-addressed image URLs, HMAC-signed click URLs (`u` ui id, `e` element, `v` value, `s` sig), and the link HTML. The link HTML must stay on one line.
+- `src/githubUiServer.ts`: `/gh-ui <app>` webhook mounts a UI under a random `uiId`. `handleRequest` routes `/gh-ui/button.svg`, `/gh-ui/click` (serialised per UI, then a 302 to the comment's `html_url`), and webhooks.
+- `dev/fakeGithub.ts`: fake GitHub REST API. `dev/preview.tsx`: local clickable preview, rendered through GitHub's real markdown API, with camo URLs decoded back to localhost.
+- `test/e2e.test.tsx`: signed webhooks plus real HTTP clicks against the server and the fake GitHub.
 
 ## Commands
 
-- `npm test`: e2e tests (about 5s, because octokit's throttle plugin spaces writes 1s apart, the same as in prod)
+- `npm test`: about 5s, because octokit's throttle spaces writes 1s apart, the same as in prod
 - `npm run typecheck`
+- `npm run preview`: http://localhost:3100/preview (no watch, so restart it after changes)
 - `npm run dev`: needs the env vars listed in README
 
 ## Gotchas
 
 - `package.json` must stay `"type": "module"` (octokit is ESM-only)
 - The host config is typed `any` on purpose: the reconciler's typings change with every React release
-- State is in memory only, so a restart orphans mounted UIs (it logs loudly)
+- State is in memory only. A restart orphans mounted UIs: their clicks get a 410 and the server logs an error
+- The api.github.com/markdown preview is unauthenticated, so it's limited to 60 requests/hour
 
 ## Unverified on real GitHub
 
-- Whether a bot-authored comment's checkboxes can be ticked by repo collaborators on the web
-- Whether ticking works in the GitHub mobile app
+- Click → redirect back to the comment on github.com. Does the page show the updated comment immediately?
+- GitHub mobile app: whether links open in an in-app browser and how it returns

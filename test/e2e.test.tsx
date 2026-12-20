@@ -2,22 +2,24 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import crypto from "node:crypto";
-import { startFakeGithub, makePrivateKey } from "./fakeGithub.ts";
+import { startFakeGithub, makePrivateKey } from "../dev/fakeGithub.ts";
 import { createGithubUiServer } from "../src/index.ts";
 import { CounterApp } from "../examples/counter.tsx";
 
 const secret = "test-secret";
 const gh = await startFakeGithub();
+const server = http.createServer();
+await new Promise<void>((r) => server.listen(0, r));
+const publicUrl = `http://localhost:${(server.address() as any).port}`;
 const ui = createGithubUiServer({
   appId: 1,
   privateKey: makePrivateKey(),
   webhookSecret: secret,
   baseUrl: gh.baseUrl,
+  publicUrl,
   apps: { counter: CounterApp },
 });
-const server = http.createServer(ui.nodeMiddleware);
-await new Promise<void>((r) => server.listen(0, r));
-const hookUrl = `http://localhost:${(server.address() as any).port}/api/github/webhooks`;
+server.on("request", ui.handleRequest);
 after(async () => {
   server.close();
   await gh.close();
@@ -25,11 +27,10 @@ after(async () => {
 
 const repo = { name: "demo", owner: { login: "octo" }, full_name: "octo/demo" };
 const human = { login: "alice", id: 1, type: "User" };
-const bot = { login: "gh-ui[bot]", id: 2, type: "Bot" };
 async function sendWebhook(event: string, payload: any) {
   const body = JSON.stringify({ installation: { id: 42 }, repository: repo, issue: { number: 7 }, ...payload });
   const sig = "sha256=" + crypto.createHmac("sha256", secret).update(body).digest("hex");
-  const res = await fetch(hookUrl, {
+  const res = await fetch(`${publicUrl}/api/github/webhooks`, {
     method: "POST",
     body,
     headers: {
@@ -41,76 +42,80 @@ async function sendWebhook(event: string, payload: any) {
   });
   assert.equal(res.status, 200, await res.text());
 }
-// What GitHub does when a user clicks a task-list checkbox: flips [ ] <-> [x] on that line and fires issue_comment.edited.
-function clickCheckbox(commentId: number, label: string) {
-  const c = gh.comments.get(commentId)!;
-  const lines = c.body.split("\n");
-  const i = lines.findIndex((l) => /^\s*- \[[ xX]\] /.test(l) && l.includes(label));
-  assert.ok(i >= 0, `no checkbox "${label}" in:\n${c.body}`);
-  const from = c.body;
-  lines[i] = lines[i].replace(/\[( |x|X)\]/, (_, s) => (s === " " ? "[x]" : "[ ]"));
-  c.body = lines.join("\n");
-  return sendWebhook("issue_comment", {
-    action: "edited",
-    sender: human,
-    comment: { id: commentId, body: c.body },
-    changes: { body: { from } },
-  });
+const unescapeHtml = (s: string) =>
+  s.replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">");
+// Find the link-button whose <img alt> matches, the way a user finds it on screen.
+function findButton(body: string, alt: string) {
+  for (const [, href, inner] of body.matchAll(/<a href="([^"]+)">(.*?)<\/a>/gs)) {
+    if (inner.includes(`alt="${alt}"`)) {
+      const light = unescapeHtml(inner.match(/<img [^>]*src="([^"]+)"/)![1]);
+      const dark = unescapeHtml(inner.match(/<source media="\(prefers-color-scheme: dark\)" srcset="([^"]+)"/)![1]);
+      return { href: unescapeHtml(href), light, dark };
+    }
+  }
+  assert.fail(`no button "${alt}" in:\n${body}`);
+}
+// What a browser does when the user clicks: GET the link, follow the redirect back to GitHub.
+async function click(href: string) {
+  const res = await fetch(href, { redirect: "manual" });
+  return { status: res.status, location: res.headers.get("location"), text: await res.text() };
 }
 
-let uiCommentId: number;
-test("slash command posts a rendered UI comment", async () => {
+let comment: { id: number; html_url: string; body: string };
+const body = () => gh.comments.get(comment.id)!.body;
+
+test("slash command posts a UI comment made of link buttons", async () => {
   await sendWebhook("issue_comment", { action: "created", sender: human, comment: { id: 1, body: "/gh-ui counter" } });
   const created = [...gh.comments.values()];
   assert.equal(created.length, 1);
-  uiCommentId = created[0].id;
-  const body = created[0].body;
-  assert.match(body, /### Counter/);
-  assert.match(body, /Count: \*\*0\*\*/);
-  assert.match(body, /^- \[ \] Increment <!-- gh-ui:\S+ -->$/m);
-  assert.match(body, /^- \[ \] Loud mode <!-- gh-ui:\S+ -->$/m);
-  assert.match(body, /<details><summary>Debug<\/summary>/);
+  comment = created[0];
+  assert.match(body(), /### Counter/);
+  assert.match(body(), /Count: \*\*0\*\*/);
+  assert.doesNotMatch(body(), /- \[ \]/, "no checkboxes any more");
+  const inc = findButton(body(), "Increment");
+  assert.ok(inc.href.startsWith(`${publicUrl}/gh-ui/click?`));
+  assert.ok(inc.light.startsWith(`${publicUrl}/gh-ui/button.svg?`));
+  assert.notEqual(inc.light, inc.dark);
 });
 
-test("clicking a Button checkbox runs onClick and re-renders it unchecked", async () => {
-  await clickCheckbox(uiCommentId, "Increment");
-  const body = gh.comments.get(uiCommentId)!.body;
-  assert.match(body, /Count: \*\*1\*\*/);
-  assert.match(body, /^- \[ \] Increment/m);
+test("button images are SVGs that contain the label and escape it", async () => {
+  const { light } = findButton(body(), "Increment");
+  const res = await fetch(light);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "image/svg+xml");
+  const svg = await res.text();
+  assert.match(svg, /^<svg /);
+  assert.match(svg, />Increment</);
+  const evil = new URL(light);
+  evil.searchParams.set("label", "<script>alert(1)</script>");
+  assert.doesNotMatch(await (await fetch(evil)).text(), /<script>/);
 });
 
-test("clicking a Toggle flips its state and stays checked", async () => {
-  await clickCheckbox(uiCommentId, "Loud mode");
-  const body = gh.comments.get(uiCommentId)!.body;
-  assert.match(body, /Count: \*\*1!!!\*\*/);
-  assert.match(body, /^- \[x\] Loud mode/m);
-  assert.match(body, /loud=true/);
+test("clicking a Button runs onClick, updates the comment, then redirects back to it", async () => {
+  const res = await click(findButton(body(), "Increment").href);
+  assert.equal(res.status, 302);
+  assert.equal(res.location, comment.html_url);
+  assert.match(body(), /Count: \*\*1\*\*/);
 });
 
-test("the app's own edit webhook is ignored", async () => {
+test("clicking a Toggle flips it and its image shows the new state", async () => {
+  const before = findButton(body(), "Loud mode");
+  assert.equal(new URL(before.light).searchParams.get("checked"), "0");
+  await click(before.href);
+  assert.match(body(), /Count: \*\*1!!!\*\*/);
+  assert.equal(new URL(findButton(body(), "Loud mode").light).searchParams.get("checked"), "1");
+});
+
+test("a tampered click link is rejected and changes nothing", async () => {
   const before = gh.writes.length;
-  const c = gh.comments.get(uiCommentId)!;
-  await sendWebhook("issue_comment", {
-    action: "edited",
-    sender: bot,
-    comment: { id: uiCommentId, body: c.body },
-    changes: { body: { from: "older" } },
-  });
+  const href = new URL(findButton(body(), "Increment").href);
+  href.searchParams.set("e", "somethingelse");
+  assert.equal((await click(href.toString())).status, 403);
   assert.equal(gh.writes.length, before);
 });
 
 test("concurrent clicks are serialized and none are lost", async () => {
-  // Both clicks are computed against the same body, like two users clicking at once.
-  const c = gh.comments.get(uiCommentId)!;
-  const from = c.body;
-  const clicked = from.replace(/^- \[ \] Increment/m, "- [x] Increment");
-  const edit = () =>
-    sendWebhook("issue_comment", {
-      action: "edited",
-      sender: human,
-      comment: { id: uiCommentId, body: clicked },
-      changes: { body: { from } },
-    });
-  await Promise.all([edit(), edit()]);
-  assert.match(gh.comments.get(uiCommentId)!.body, /Count: \*\*3!!!\*\*/);
+  const { href } = findButton(body(), "Increment");
+  await Promise.all([click(href), click(href)]);
+  assert.match(body(), /Count: \*\*3!!!\*\*/);
 });

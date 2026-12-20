@@ -12,9 +12,10 @@ const ui = createGithubUiServer({
   appId: env("GITHUB_APP_ID"),
   privateKey: readFileSync(env("GITHUB_APP_PRIVATE_KEY_PATH"), "utf8"),
   webhookSecret: env("GITHUB_WEBHOOK_SECRET"),
+  publicUrl: env("PUBLIC_URL"),
   apps: { counter: CounterApp },
 });
 const port = Number(process.env.PORT ?? 3000);
 http
-  .createServer(ui.nodeMiddleware)
+  .createServer(ui.handleRequest)
   .listen(port, () => console.log(`[gh-ui] listening on :${port}/api/github/webhooks`));

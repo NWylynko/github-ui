@@ -93,47 +93,58 @@ const markdownHostConfig: any = {
 const markdownReconciler = Reconciler(markdownHostConfig);
 
 // ---- markdown serialisation ----
-export const CHECKBOX_MARKER = "gh-ui";
-const inline = (nodes: MdNode[]): string =>
-  nodes.map((n) => (n.type === "#text" ? (n as any).text : serializeMdNode(n))).join("");
-function serializeMdNode(n: MdNode): string {
+/** Props of an interactive <gh-button> host element, as rendered by Button/Toggle. */
+export type ButtonElementProps = {
+  id: string;
+  label: string;
+  kind: "button" | "toggle";
+  variant: "default" | "primary" | "danger";
+  checked: boolean;
+  onClick?: () => void | Promise<void>;
+  onChange?: (checked: boolean) => void | Promise<void>;
+};
+export type RenderButtonMarkdown = (props: ButtonElementProps) => string;
+
+const textOf = (nodes: MdNode[]): string =>
+  nodes.map((n) => (n.type === "#text" ? (n as any).text : textOf((n as any).children))).join("");
+function serializeMdNode(n: MdNode, renderButton: RenderButtonMarkdown): string {
   if (n.type === "#text") return (n as any).text;
   const { props, children } = n as any;
   switch (n.type) {
     case "gh-md":
-      return inline(children);
-    case "gh-checkbox":
-      return `- [${props.checked ? "x" : " "}] ${inline(children)} <!-- ${CHECKBOX_MARKER}:${props.id} -->`;
+      return children.map((c: MdNode) => serializeMdNode(c, renderButton)).join("");
+    case "gh-button":
+      return renderButton({ ...props, label: textOf(children) });
     case "gh-details":
-      return `<details><summary>${props.summary}</summary>\n\n${serializeBlocks(children)}\n\n</details>`;
+      return `<details><summary>${props.summary}</summary>\n\n${serializeBlocks(children, renderButton)}\n\n</details>`;
     default:
       throw new Error(`gh-ui: unknown host element <${n.type}>`);
   }
 }
-// Block-level join: consecutive checkboxes stay one tight task list, everything else is a paragraph.
-function serializeBlocks(nodes: MdNode[]): string {
+// Text runs concatenate, consecutive buttons share a line (a button row), everything else is its own paragraph.
+function serializeBlocks(nodes: MdNode[], renderButton: RenderButtonMarkdown): string {
   let out = "";
   let prev: MdNode | undefined;
   for (const n of nodes) {
-    const s = serializeMdNode(n);
     if (prev)
       out +=
         prev.type === "#text" && n.type === "#text"
           ? ""
-          : prev.type === "gh-checkbox" && n.type === "gh-checkbox"
-            ? "\n"
+          : prev.type === "gh-button" && n.type === "gh-button"
+            ? " "
             : "\n\n";
-    out += s;
+    out += serializeMdNode(n, renderButton);
     prev = n;
   }
   return out;
 }
-// Collect every interactive element's latest props, keyed by its checkbox id.
-function collectCheckboxes(nodes: MdNode[], into = new Map<string, any>()) {
+// Latest props of every rendered button, keyed by element id, so a click finds the current handler.
+function collectButtons(nodes: MdNode[], into = new Map<string, ButtonElementProps>()) {
   for (const n of nodes)
     if (n.type !== "#text") {
-      if (n.type === "gh-checkbox") into.set((n as any).props.id, (n as any).props);
-      collectCheckboxes((n as any).children, into);
+      if (n.type === "gh-button")
+        into.set((n as any).props.id, { ...(n as any).props, label: textOf((n as any).children) });
+      collectButtons((n as any).children, into);
     }
   return into;
 }
@@ -141,12 +152,15 @@ function collectCheckboxes(nodes: MdNode[], into = new Map<string, any>()) {
 export type MarkdownRoot = {
   render(el: ReactNode): void;
   markdown(): string;
-  checkboxes(): Map<string, any>;
+  buttons(): Map<string, ButtonElementProps>;
   act<T>(fn: () => T | Promise<T>): Promise<void>;
 };
-export function createMarkdownRoot(onError: (e: unknown) => void): MarkdownRoot {
+export function createMarkdownRoot(opts: {
+  onError: (e: unknown) => void;
+  renderButton: RenderButtonMarkdown;
+}): MarkdownRoot {
   const container: MdContainer = { children: [], onCommit: noop };
-  const errs = (e: unknown) => onError(e);
+  const errs = (e: unknown) => opts.onError(e);
   const root = markdownReconciler.createContainer(
     container,
     LegacyRoot,
@@ -165,8 +179,8 @@ export function createMarkdownRoot(onError: (e: unknown) => void): MarkdownRoot 
       markdownReconciler.updateContainerSync(el, root, null, null);
       markdownReconciler.flushSyncWork();
     },
-    markdown: () => serializeBlocks(container.children),
-    checkboxes: () => collectCheckboxes(container.children),
+    markdown: () => serializeBlocks(container.children, opts.renderButton),
+    buttons: () => collectButtons(container.children),
     // Run event handlers and flush every resulting state update before we read the markdown back.
     async act(fn) {
       await markdownReconciler.flushSyncFromReconciler(fn as any);

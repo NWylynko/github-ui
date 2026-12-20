@@ -1,15 +1,16 @@
 import { useId, type ReactNode } from "react";
+import type { ButtonVariant } from "./linkButtons.ts";
 declare module "react" {
   namespace JSX {
     interface IntrinsicElements {
       "gh-md": any;
-      "gh-checkbox": any;
+      "gh-button": any;
       "gh-details": any;
     }
   }
 }
 // useId is stable for a given tree position, so ids survive re-renders without the user naming them.
-const useCheckboxId = () => useId().replace(/[^a-zA-Z0-9_]/g, "");
+const useElementId = () => useId().replace(/[^a-zA-Z0-9_]/g, "");
 
 export function Text({ children }: { children?: ReactNode }) {
   return <gh-md>{children}</gh-md>;
@@ -25,28 +26,36 @@ export function Heading({ children, level = 3 }: { children?: ReactNode; level?:
 export function Markdown({ children }: { children: string }) {
   return <gh-md>{children}</gh-md>;
 }
-/** A checkbox that runs onClick when ticked, then renders unticked again. */
-export function Button({ children, onClick }: { children?: ReactNode; onClick: () => void | Promise<void> }) {
+/** A button image linking to the server; clicking runs onClick. Consecutive buttons render as one row. */
+export function Button({
+  children,
+  onClick,
+  variant = "default",
+}: {
+  children: string;
+  onClick: () => void | Promise<void>;
+  variant?: ButtonVariant;
+}) {
   return (
-    <gh-checkbox id={useCheckboxId()} checked={false} kind="button" onClick={onClick}>
+    <gh-button id={useElementId()} kind="button" variant={variant} checked={false} onClick={onClick}>
       {children}
-    </gh-checkbox>
+    </gh-button>
   );
 }
-/** A controlled checkbox: onChange gets the new value, the box shows whatever `checked` you render. */
+/** A switch image linking to the server; clicking calls onChange(!checked). Controlled: shows whatever `checked` you render. */
 export function Toggle({
   children,
   checked,
   onChange,
 }: {
-  children?: ReactNode;
+  children: string;
   checked: boolean;
   onChange: (checked: boolean) => void | Promise<void>;
 }) {
   return (
-    <gh-checkbox id={useCheckboxId()} checked={checked} kind="toggle" onChange={onChange}>
+    <gh-button id={useElementId()} kind="toggle" variant="default" checked={checked} onChange={onChange}>
       {children}
-    </gh-checkbox>
+    </gh-button>
   );
 }
 export function Details({ summary, children }: { summary: string; children?: ReactNode }) {

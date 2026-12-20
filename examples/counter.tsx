@@ -8,8 +8,12 @@ export function CounterApp() {
     <>
       <Heading>Counter</Heading>
       <Text>Count: **{loud ? `${count}!!!` : count}**</Text>
-      <Button onClick={() => setCount((c) => c + 1)}>Increment</Button>
-      <Button onClick={() => setCount(0)}>Reset</Button>
+      <Button variant="primary" onClick={() => setCount((c) => c + 1)}>
+        Increment
+      </Button>
+      <Button variant="danger" onClick={() => setCount(0)}>
+        Reset
+      </Button>
       <Toggle checked={loud} onChange={setLoud}>
         Loud mode
       </Toggle>
